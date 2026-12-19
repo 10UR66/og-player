@@ -1,0 +1,54 @@
+{
+  "name": "og-player",
+  "productName": "OG Player",
+  "version": "1.2.0",
+  "description": "OG Player - M3U/Xtream IPTV oynatıcı (Android ve Windows)",
+  "main": "electron/main.js",
+  "author": "Onur",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "build": "node build.js",
+    "android:add": "cap add android",
+    "android:sync": "npm run build && cap sync android",
+    "electron": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win portable --publish never"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/app": "^6.0.2",
+    "@capacitor/core": "^6.2.0",
+    "hls.js": "^1.5.0",
+    "mpegts.js": "^1.7.3",
+    "@capacitor-community/keep-awake": "^5.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^6.2.0",
+    "electron": "^33.2.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "tr.onur.ogplayer",
+    "productName": "OG Player",
+    "files": [
+      "electron/**",
+      "dist/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "portable": {
+      "artifactName": "OG-Player-${version}.exe"
+    }
+  }
+}

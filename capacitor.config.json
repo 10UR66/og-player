@@ -1,0 +1,13 @@
+{
+  "appId": "tr.onur.ogplayer",
+  "appName": "OG Player",
+  "webDir": "dist",
+  "backgroundColor": "#0a0e16",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}
