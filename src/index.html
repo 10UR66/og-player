@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0a0e16">
+<title>OG Player</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<div id="app">
+  <nav id="rail"></nav>
+  <main>
+    <section id="home" hidden></section>
+    <header id="top" hidden>
+      <button class="ib" id="backb" title="Ana sayfa"><svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>
+      <h1 id="title">Canlı TV</h1>
+      <div id="q"><svg viewBox="0 0 24 24"><path id="qi"/></svg><input id="qin" type="search" placeholder="Ara…" autocomplete="off"></div>
+      <div id="hint">OK: tam ekran · F / Kırmızı: favori · Geri: kategoriler</div>
+      <select id="plsel" title="Liste"></select>
+      <button class="ib" id="sortb" title="Sırala"><svg viewBox="0 0 24 24"><path d="M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z"/></svg></button>
+    </header>
+    <div id="body" hidden>
+      <aside id="cats"></aside>
+      <section id="list"><div id="vs"><div id="rows"></div></div></section>
+      <aside id="side" hidden><div id="pslot"></div><div id="pnow"></div><div id="pepg"></div></aside>
+    </div>
+  </main>
+</div>
+
+<div id="player" hidden>
+  <video id="vid" playsinline webkit-playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+  <div id="pbuf" class="spin" hidden></div>
+  <div id="perr" hidden></div>
+  <div id="pui">
+    <div class="ptop">
+      <button class="pb" id="pback" title="Geri"><svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>
+      <div class="pt"><div id="ptitle"></div><div id="psub"></div></div>
+      <button class="pb" id="pgear" title="Ayarlar"><svg viewBox="0 0 24 24"><path d="M19.43 12.98c.04-.32.07-.64.07-.98s-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.3-.61-.22l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65A.488.488 0 0 0 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.23-.09-.49 0-.61.22l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98s.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.23.09.49 0 .61-.22l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zM12 15.5c-1.93 0-3.5-1.57-3.5-3.5s1.57-3.5 3.5-3.5 3.5 1.57 3.5 3.5-1.57 3.5-3.5 3.5z"/></svg></button>
+    </div>
+    <div class="pmid">
+      <button class="pb" id="pprev" title="Önceki"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
+      <button class="pb" id="pm10">−10</button>
+      <button class="pb big" id="pplay" title="Oynat/Duraklat"><svg viewBox="0 0 24 24"><path id="pplayi" d="M8 5v14l11-7z"/></svg></button>
+      <button class="pb" id="pp10">+10</button>
+      <button class="pb" id="pnext" title="Sonraki"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+    </div>
+    <div class="pbot">
+      <div id="pseekrow"><span id="ptime">0:00</span><input type="range" id="pseek" min="0" max="1000" value="0"><span id="pdur">0:00</span></div>
+      <div class="prow">
+        <span id="plive" hidden>CANLI</span>
+        <button class="pb" id="pmute" title="Ses"><svg viewBox="0 0 24 24"><path id="pmutei" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></svg></button>
+        <input type="range" id="pvol" min="0" max="1" step="0.02" value="1">
+        <span class="sp"></span>
+        <button class="pb" id="psleep" title="Uyku zamanlayıcı">Zzz</button>
+        <button class="pb" id="paspect" title="En-boy">Tam</button>
+        <button class="pb" id="ppip" title="Küçük pencere"><svg viewBox="0 0 24 24"><path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 1.98 2 1.98h18c1.1 0 2-.88 2-1.98V5c0-1.1-.9-2-2-2zm0 16.01H3V4.98h18v14.03z"/></svg></button>
+        <button class="pb" id="pfs" title="Tam ekran"><svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg></button>
+      </div>
+    </div>
+  </div>
+  <div id="pmenu" hidden></div>
+</div>
+
+<div id="welcome" hidden></div>
+<div id="modal" hidden><div class="sheet" id="sheet"></div></div>
+<div id="busy" hidden><div class="spin"></div><span id="busyt"></span></div>
+<div id="toast" hidden></div>
+
+<script>/*HLS*/</script>
+<script>/*MPEGTS*/</script>
+<script>/*APP*/</script>
+</body>
+</html>
