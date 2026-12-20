@@ -58,8 +58,8 @@ function busy(msg) { const b = $('#busy'); if (!msg) { b.hidden = true; return; 
 
 /* ============ durum ============ */
 const S = Object.assign({ theme: 'dark', engine: 'auto', xfmt: 'm3u8', aspect: 'fill', buf: 'high', epgAuto: true, proxy: '', fsOpen: true, portal: '', skin: '', fx: 'on', ota: 'on' }, LS.get('st', {}));
-const DEFAULT_SKIN = 'v28', FORCE_SKIN = '';
-S.skin = FORCE_SKIN || S.skin || DEFAULT_SKIN;
+const DEFAULT_SKIN = 'v28', FORCE_SKIN = 'v28';
+S.skin = FORCE_SKIN;
 if (!S._v12) { S.aspect = 'fill'; S.buf = 'high'; S._v12 = 1; LS.set('st', S); }
 const ASPECT_BTN = { fill: 'Tam', cover: 'Doldur', contain: '16:9' };
 const ASPECT_TR = { fill: 'Tam ekran (ekranı kapla)', cover: 'Doldur (yakınlaştır)', contain: '16:9 (orijinal oran)' };
@@ -73,7 +73,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.2.0';
+const APP_VER = '2.3.0';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -553,27 +553,43 @@ function ensureVisible() {
   const sc = $('#list'), rh = L.rowH, r = Math.floor(li / L.cols), top = r * rh, bot = top + rh;
   if (top < sc.scrollTop) sc.scrollTop = Math.max(0, top - rh); else if (bot > sc.scrollTop + sc.clientHeight) sc.scrollTop = bot - sc.clientHeight + rh;
 }
+let sideT = 0;
+function syncListFocus() {
+  const prev = $('#rows .fcs');
+  if (prev) prev.classList.remove('fcs');
+  const cur = $(`#rows [data-i="${li}"]`);
+  if (cur) cur.classList.add('fcs');
+  else paint(true);
+}
 function setLi(n) {
-  li = Math.max(0, Math.min(view.length - 1, n)); ensureVisible(); paint(true);
+  li = Math.max(0, Math.min(view.length - 1, n)); ensureVisible(); paint(false); syncListFocus();
   const x = view[li];
   if (x && x.kind === 'live' && tab === 'live' && isWide()) {
-    updateSide(x); clearTimeout(P.dw);
-    P.dw = setTimeout(() => { if (zone === 'list' && view[li] === x && !(P.mini && P.item && P.item.k === x.k)) playMini(x); paint(true); }, 900);
+    clearTimeout(sideT);
+    sideT = setTimeout(() => { if (view[li] === x) updateSide(x); }, 120);
   }
 }
 function enterList() {
   if (!view.length) return; zone = 'list'; const ae = document.activeElement; if (ae && ae !== document.body && ae.blur) ae.blur();
-  li = Math.min(li, view.length - 1); ensureVisible(); paint(true);
+  li = Math.min(li, view.length - 1); ensureVisible(); paint(false); syncListFocus();
   const x = view[li]; if (x && x.kind === 'live' && tab === 'live' && isWide()) updateSide(x);
 }
-function focusCat() { zone = 'ui'; const b = $('#cats .cat.on') || $('#cats .cat'); if (b) b.focus(); paint(true); }
+function focusCat() { zone = 'ui'; const b = $('#cats .cat.on') || $('#cats .cat'); if (b) b.focus(); const prev = $('#rows .fcs'); if (prev) prev.classList.remove('fcs'); }
 function activateIdx(i) {
   const x = view[i]; if (!x) return; li = i;
   if (x.kind === 'live' && tab === 'live' && isWide()) activateLive(x, true); else openEntry(x);
 }
 function toggleFav(x) {
-  favs.has(x.k) ? favs.delete(x.k) : favs.add(x.k); LS.set('fv', [...favs]);
-  if (tab === 'fav' || cat === '★') buildView(); else { renderCats(); paint(true); }
+  const added = !favs.has(x.k);
+  added ? favs.add(x.k) : favs.delete(x.k); LS.set('fv', [...favs]);
+  toast(added ? '★ Favorilere eklendi: ' + x.n : '☆ Favorilerden çıkarıldı: ' + x.n, 1600);
+  if (tab === 'fav' || cat === '★') buildView();
+  else {
+    renderCats();
+    const idx = view.indexOf(x);
+    if (idx >= 0) { const btn = $(`#rows [data-fv="${idx}"]`); if (btn) btn.classList.toggle('on', added); }
+    const sbtn = $('[data-sfav]'); if (sbtn && sideItem && sideItem.k === x.k) sbtn.classList.toggle('on', added);
+  }
 }
 
 /* ============ ana sayfa ============ */
@@ -690,9 +706,7 @@ function openSettings() {
   const sel = (id, v, opts) => `<select id="${id}">${opts.map(([k, n]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   openModal(`<h2>Ayarlar<button class="ib" data-act="close">${svg(IC.close)}</button></h2>
   <button class="btn sec" data-act="lists" style="width:100%">Listelerimi yönet (${playlists.length})</button>
-  <h3>Görünüm ve oynatıcı</h3>
-  <div class="fld"><label>Tasarım</label>${sel('s_skin', S.skin, [['v28', 'V28 · Sinema sahnesi (önerilen)'], ['classic', 'Klasik'], ['v13', 'V13 · Gün batımı sineması'], ['v15', 'V15 · Neon gece']])}</div>
-  <div class="fld"><label>Animasyonlar</label>${sel('s_fx', S.fx, [['on', 'Açık'], ['off', 'Kapalı (zayıf cihazlar için)']])}</div>
+  <h3>Oynatıcı ve görünüm</h3>
   <div class="fld"><label>Tema</label>${sel('s_theme', S.theme, [['dark', 'Koyu'], ['light', 'Açık'], ['auto', 'Sistemi izle']])}</div>
   <div class="fld"><label>Oynatıcı motoru</label>${sel('s_engine', S.engine, [['auto', hasExo ? 'Otomatik (Donanım ExoPlayer)' : 'Otomatik (önerilen)'], ...(hasExo ? [['exo', 'ExoPlayer (Donanım — donmasız)']] : []), ['hls', 'hls.js (kalite/ses seçimi)'], ['native', 'Yerel WebView'], ['mpegts', 'MPEG-TS (.ts yayınlar)']])}</div>
   <div class="fld"><label>Tampon süresi (donma önleyici)</label>${sel('s_buf', S.buf, [['high', 'Yüksek — Donma önleyici (önerilen)'], ['norm', 'Normal'], ['low', 'Düşük gecikme']])}</div>
@@ -719,7 +733,7 @@ function openSettings() {
   $('#sheet').onchange = ev => {
     const id = ev.target.id; if (!id || !id.startsWith('s_')) return;
     S.theme = $('#s_theme').value; S.engine = $('#s_engine').value; S.buf = $('#s_buf').value; S.xfmt = $('#s_xfmt').value; S.aspect = $('#s_aspect').value;
-    S.ota = $('#s_ota').value; S.skin = $('#s_skin').value; S.fx = $('#s_fx').value; S.fsOpen = $('#s_fs').value === '1'; S.epgAuto = $('#s_epg').value === '1'; S.proxy = $('#s_proxy').value.trim(); const np = $('#s_portal').value.trim(); if (np !== S.portal) { S.portal = np; if (np) { playlists.forEach(p => { if (p.type === 'xtream' && !p.xt.portal) p.xt.portal = np; }); savePl(); playlists.forEach(p => { if (p.type === 'xtream') refreshXtInfo(p); }); } } saveSt(); applyTheme(); document.documentElement.dataset.fx = S.fx; if (S.skin !== document.documentElement.dataset.skin) { applySkin(); renderNav(); if (tab === 'home') renderHome(); }
+    S.ota = $('#s_ota').value; S.fsOpen = $('#s_fs').value === '1'; S.epgAuto = $('#s_epg').value === '1'; S.proxy = $('#s_proxy').value.trim(); const np = $('#s_portal').value.trim(); if (np !== S.portal) { S.portal = np; if (np) { playlists.forEach(p => { if (p.type === 'xtream' && !p.xt.portal) p.xt.portal = np; }); savePl(); playlists.forEach(p => { if (p.type === 'xtream') refreshXtInfo(p); }); } } saveSt(); applyTheme();
   };
 }
 
@@ -853,7 +867,7 @@ function loadItem(item) {
     const resumeSec = (pr && pr.d && pr.t > 10 && pr.t / pr.d < 0.95) ? Math.floor(pr.t) : 0;
     const b = P.mini ? slotBounds() : { left: 0, top: 0, width: 0, height: 0, vw: innerWidth, vh: innerHeight };
     Capacitor.Plugins.OGNative.exoPlay({
-      url, altUrl: altUrlOf(item), title: item.n || '', sub, subtitle: sub, isLive: P.live, live: P.live, mini: P.mini, full: !P.mini,
+      url, altUrl: altUrlOf(item), title: item.n || '', sub, subtitle: sub, isLive: P.live, live: P.live, isFav: favs.has(item.k), mini: P.mini, full: !P.mini,
       aspect: S.aspect, buf: S.buf, resumeSec,
       left: b.left, top: b.top, width: b.width, height: b.height, vw: b.vw, vh: b.vh
     }).catch(() => { });
@@ -1202,7 +1216,7 @@ function listKey(e) {
   if (k === 'ArrowDown') { ni = Math.floor(li / cols) === Math.floor((n - 1) / cols) ? li : Math.min(n - 1, li + cols); }
   else if (k === 'ArrowUp') { if (li < cols) { zone = 'ui'; $('#qin').focus(); paint(true); e.preventDefault(); return; } ni = li - cols; }
   else if (k === 'ArrowLeft') { if (L.grid && li % cols > 0) ni = li - 1; else { e.preventDefault(); if (!NOCAT.includes(tab)) focusCat(); else { zone = 'ui'; const b = $('#rail .nb.on'); b && b.focus(); paint(true); } return; } }
-  else if (k === 'ArrowRight') { if (L.grid && li % cols < cols - 1 && li + 1 < n) ni = li + 1; }
+  else if (k === 'ArrowRight') { if (L.grid) { if (li % cols < cols - 1 && li + 1 < n) ni = li + 1; } else { toggleFav(view[li]); } }
   else if (k === 'PageDown') ni = Math.min(n - 1, li + pg * cols); else if (k === 'PageUp') ni = Math.max(0, li - pg * cols);
   else if (k === 'ChannelDown') ni = Math.min(n - 1, li + 1); else if (k === 'ChannelUp') ni = Math.max(0, li - 1);
   else if (k === 'Home') ni = 0; else if (k === 'End') ni = n - 1;
@@ -1358,17 +1372,12 @@ function skinHome28(h, name) {
   const histN = Object.values(prog).filter(v => v.kind !== 'live').length;
   const card = (id, ttl, lab, n, unit, sub, live) => `<button class="v8c ${id}" data-tab="${id}"><i class="v8r"></i><span class="v8in"><span class="v8g"></span><span class="v8i">${V8_ICO[id]}</span><span class="v8sh"></span><span class="v8lab">${lab}</span><span class="v8sub"><i style="background:${live ? '#FF3D71' : '#FFD36B'}"></i>${esc(sub)}</span><span class="v8tt">${ttl}</span><span class="v8n">${nf(n)}<small>${unit}</small></span></span></button>`;
   const dk = (q, nm, sub, cl, ic) => `<button class="v8dk" data-q="${q}"><span class="v8di" style="background:linear-gradient(145deg,${cl})">${svg(ic)}</span><b>${nm}</b><small>${esc(sub)}</small></button>`;
-  /* hafif statik arka plan afiş duvarı (60fps, sıfır GPU kasılması) */
-  let wall = '';
-  if (S.fx !== 'off') {
-    const urls = []; [data.movie, data.series].forEach(arr => { const step = Math.max(1, Math.floor(Math.min(arr.length, 1500) / 10)); for (let i = 0; i < arr.length && urls.length < 18; i += step) if (arr[i].l) urls.push(arr[i].l); });
-    const tile = (i) => { const u = urls[i % Math.max(1, urls.length)]; const hu = (i * 47) % 360; return `<span class="v8p" style="--h:${hu}">${urls.length ? `<img src="${esc(u)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</span>`; };
-    const mrow = (off) => { let t = ''; for (let i = 0; i < 6; i++) t += tile(off + i); return `<div class="v8m">${t}</div>`; };
-    wall = `<div class="v8wall"><div class="v8wi">${mrow(0)}${mrow(6)}${mrow(12)}</div></div>`;
-  }
-  h.innerHTML = wall + `<div class="v8"><div class="v8t"><div class="v8lg">${logoSvg(54)}<span class="v8bn">OG <b>PLAYER</b></span></div><button class="v8pf" data-act="plchoose"><i>${esc((name || '?').trim().charAt(0).toUpperCase())}</i>${esc(name)} ▾</button><span class="v8sp"></span>${st ? `<span class="v8st"><i class="${stOk ? '' : 'bad'}"></i>${esc(st)}</span>` : ''}<div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>
-  <div class="v8cs"><div class="v8bm"></div><i class="v8s s1"></i><i class="v8s s2"></i><i class="v8s s3"></i>${card('live', 'Canlı TV', 'TÜM KANALLAR', data.live.length, 'kanal', liveSub, true)}${card('movie', 'Filmler', 'FİLMLER', data.movie.length, 'film', movieSub, false)}${card('series', 'Diziler', 'DİZİLER', data.series.length, 'dizi', seriesSub, false)}</div>
-  <div class="v8d">${dk('search', 'Ara', 'Kanal, film, dizi', '#3B82F6,#1D4ED8', IC.search)}${dk('fav', 'Favoriler', favs.size + ' öğe', '#FBA31A,#E8590C', IC.fav)}${dk('hist', 'Geçmiş', histN ? histN + ' kayıt' : 'Son izlenenler', '#A855F7,#6D28D9', IC.hist)}${dk('upd', 'Liste yenile', upd, '#10C98F,#0B8A62', IC.dl)}${dk('appupd', 'Güncel mi?', 'v' + APP_VER, '#06B6D4,#0284C7', IC.refresh)}${dk('set', 'Ayarlar', 'Görünüm, oynatıcı', '#64748B,#334155', IC.set)}${dk('lists', 'Listeler', playlists.length + ' liste', '#F43F5E,#BE123C', IC.list)}</div>
+  /* sade ve şık arka plan (afiş karmaşası yok) */
+  const accLabel = pl ? (pl.type === 'xtream' && pl.xt && pl.xt.user ? pl.xt.user : pl.name) : (playlists.length > 1 ? playlists.length + ' liste' : '');
+  const stText = st && accLabel && !st.includes(accLabel) ? `${accLabel} · ${st}` : (st || accLabel);
+  h.innerHTML = `<div class="v8"><div class="v8t"><div class="v8lg">${logoSvg(50)}<span class="v8bn">OG <b>PLAYER</b></span></div><span class="v8sp"></span>${stText ? `<button class="v8st" data-act="plchoose"><i class="${stOk ? '' : 'bad'}"></i><span>${esc(stText)}</span>${playlists.length > 1 ? ' ▾' : ''}</button>` : ''}<div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>
+  <div class="v8cs">${card('live', 'Canlı TV', 'TÜM KANALLAR', data.live.length, 'kanal', liveSub, true)}${card('movie', 'Filmler', 'FİLMLER', data.movie.length, 'film', movieSub, false)}${card('series', 'Diziler', 'DİZİLER', data.series.length, 'dizi', seriesSub, false)}</div>
+  <div class="v8d">${dk('search', 'Ara', 'Kanal, film, dizi', '#3B82F6,#1D4ED8', IC.search)}${dk('fav', 'Favoriler', favs.size + ' öğe', '#FBA31A,#E8590C', IC.fav)}${dk('hist', 'Geçmiş', histN ? histN + ' kayıt' : 'Son izlenenler', '#A855F7,#6D28D9', IC.hist)}${dk('upd', 'Liste yenile', upd, '#10C98F,#0B8A62', IC.dl)}${dk('appupd', 'Güncel mi?', 'v' + APP_VER, '#06B6D4,#0284C7', IC.refresh)}${dk('set', 'Ayarlar', 'Oynatıcı, sistem', '#64748B,#334155', IC.set)}${dk('lists', 'Listeler', playlists.length + ' liste', '#F43F5E,#BE123C', IC.list)}</div>
   <div class="v8f">${footHtml()}</div></div>`;
 }
 function skinHome(h, name) {
