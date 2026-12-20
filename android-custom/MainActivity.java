@@ -1,15 +1,51 @@
 package tr.onur.ogplayer;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.SeekBar;
+import android.widget.TextView;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.TrackGroup;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.extractor.DefaultExtractorsFactory;
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
+import androidx.media3.ui.AspectRatioFrameLayout;
+import androidx.media3.ui.PlayerView;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -31,6 +67,9 @@ import java.net.URL;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -38,17 +77,71 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
+@UnstableApi
 public class MainActivity extends BridgeActivity {
 
     static volatile boolean playerFullscreen = false;
+    static volatile MainActivity instance;
+    static volatile OGNativePlugin pluginInstance;
+
     private static ServerSocket proxyServer;
     private static int proxyPort = 0;
     private static final String PROXY_TOKEN = UUID.randomUUID().toString();
     private static final ExecutorService PROXY_POOL = Executors.newCachedThreadPool();
     private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
 
+    // Native ExoPlayer (Media3) state
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private FrameLayout exoRoot;
+    private PlayerView playerView;
+    private ProgressBar exoSpinner;
+    private LinearLayout exoErrBox;
+    private TextView exoErrText;
+    private FrameLayout exoHud;
+    private TextView hudTitle;
+    private TextView hudSub;
+    private TextView hudLiveBadge;
+    private LinearLayout hudSeekRow;
+    private SeekBar hudSeek;
+    private TextView hudTime;
+    private TextView hudDur;
+    private TextView btnPlayPause;
+    private TextView btnPrev;
+    private TextView btnNext;
+    private TextView btnBack10;
+    private TextView btnFwd10;
+    private TextView btnAspect;
+    private ExoPlayer exoPlayer;
+
+    private boolean exoActive = false;
+    private boolean exoMini = false;
+    private boolean exoLive = true;
+    private boolean exoHudVisible = false;
+    private boolean exoSeeking = false;
+    private String exoAspect = "fill";
+    private String exoBufMode = "high";
+    private String exoCurrentUrl = "";
+    private int exoRetries = 0;
+
+    private final Runnable hideHudTask = this::hideExoHud;
+    private final Runnable retryTask = () -> {
+        if (exoPlayer != null && exoActive && !exoCurrentUrl.isEmpty()) {
+            exoPlayer.prepare();
+            exoPlayer.play();
+        }
+    };
+    private final Runnable tickTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!exoActive || exoPlayer == null) return;
+            updateProgressUi();
+            mainHandler.postDelayed(this, 1000);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        instance = this;
         ensureStreamProxy();
         registerPlugin(OGNativePlugin.class);
         super.onCreate(savedInstanceState);
@@ -67,6 +160,705 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         if (playerFullscreen) {
             applyImmersive(this, true);
+        }
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (exoPlayer != null && exoActive) {
+            emitProgress();
+            exoPlayer.pause();
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        releaseExo();
+        super.onDestroy();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (exoActive && !exoMini && event.getAction() == KeyEvent.ACTION_DOWN) {
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
+                emitExoEvent("close", makePosObj());
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_CHANNEL_UP || code == KeyEvent.KEYCODE_PAGE_UP) {
+                if (exoLive) {
+                    JSObject d = new JSObject();
+                    d.put("d", -1);
+                    emitExoEvent("step", d);
+                    showExoHud();
+                    return true;
+                }
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_CHANNEL_DOWN || code == KeyEvent.KEYCODE_PAGE_DOWN) {
+                if (exoLive) {
+                    JSObject d = new JSObject();
+                    d.put("d", 1);
+                    emitExoEvent("step", d);
+                    showExoHud();
+                    return true;
+                }
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_MEDIA_REWIND) {
+                if (!exoLive && exoPlayer != null) {
+                    long delta = code == KeyEvent.KEYCODE_MEDIA_REWIND ? -30000L : -10000L;
+                    exoPlayer.seekTo(Math.max(0, exoPlayer.getCurrentPosition() + delta));
+                    showExoHud();
+                    return true;
+                }
+                showExoHud();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
+                if (!exoLive && exoPlayer != null) {
+                    long delta = code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ? 30000L : 10000L;
+                    long dur = exoPlayer.getDuration();
+                    long next = exoPlayer.getCurrentPosition() + delta;
+                    exoPlayer.seekTo(dur > 0 ? Math.min(dur, next) : next);
+                    showExoHud();
+                    return true;
+                }
+                showExoHud();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_SPACE) {
+                togglePlayPause();
+                showExoHud();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                if (!exoHudVisible) {
+                    showExoHud();
+                    return true;
+                }
+                View focused = getCurrentFocus();
+                if (focused == null || focused == exoRoot || focused == playerView) {
+                    togglePlayPause();
+                    showExoHud();
+                    return true;
+                }
+            }
+            if (code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_PROG_GREEN) {
+                openTracksDialog();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_PROG_RED) {
+                emitExoEvent("fav", new JSObject());
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private int dp(int v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private TextView makePillBtn(String text, int bgColor, View.OnClickListener onClick) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(bgColor);
+        gd.setCornerRadius(dp(20));
+        gd.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
+        tv.setBackground(gd);
+        tv.setClickable(true);
+        tv.setFocusable(true);
+        tv.setOnFocusChangeListener((v, hasFocus) -> {
+            gd.setStroke(dp(hasFocus ? 2 : 1), hasFocus ? Color.WHITE : Color.parseColor("#33FFFFFF"));
+            gd.setColor(hasFocus ? Color.parseColor("#3B82F6") : bgColor);
+        });
+        tv.setOnClickListener(v -> {
+            if (exoHudVisible) resetHudTimer();
+            onClick.onClick(v);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.setMargins(dp(4), 0, dp(4), 0);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private void ensureExoUi() {
+        if (exoRoot != null) return;
+        FrameLayout content = findViewById(android.R.id.content);
+        if (content == null) return;
+
+        exoRoot = new FrameLayout(this);
+        exoRoot.setBackgroundColor(Color.BLACK);
+        exoRoot.setVisibility(View.GONE);
+        exoRoot.setElevation(dp(16));
+
+        playerView = new PlayerView(this);
+        playerView.setUseController(false);
+        playerView.setKeepScreenOn(true);
+        playerView.setShutterBackgroundColor(Color.BLACK);
+        playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
+        playerView.setLayoutParams(new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        exoRoot.addView(playerView);
+
+        // Buffering spinner
+        exoSpinner = new ProgressBar(this);
+        exoSpinner.setIndeterminate(true);
+        exoSpinner.setIndeterminateTintList(ColorStateList.valueOf(Color.WHITE));
+        FrameLayout.LayoutParams spLp = new FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER);
+        exoSpinner.setLayoutParams(spLp);
+        exoSpinner.setVisibility(View.GONE);
+        exoRoot.addView(exoSpinner);
+
+        // Error box
+        exoErrBox = new LinearLayout(this);
+        exoErrBox.setOrientation(LinearLayout.VERTICAL);
+        exoErrBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        exoErrBox.setPadding(dp(22), dp(18), dp(22), dp(18));
+        GradientDrawable errBg = new GradientDrawable();
+        errBg.setColor(Color.parseColor("#EB0F141E"));
+        errBg.setCornerRadius(dp(16));
+        errBg.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
+        exoErrBox.setBackground(errBg);
+        exoErrText = new TextView(this);
+        exoErrText.setTextColor(Color.WHITE);
+        exoErrText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        exoErrText.setGravity(Gravity.CENTER);
+        exoErrText.setPadding(0, 0, 0, dp(12));
+        exoErrBox.addView(exoErrText);
+        LinearLayout errBtns = new LinearLayout(this);
+        errBtns.setOrientation(LinearLayout.HORIZONTAL);
+        errBtns.setGravity(Gravity.CENTER);
+        errBtns.addView(makePillBtn("Tekrar Dene", Color.parseColor("#2563EB"), v -> {
+            exoErrBox.setVisibility(View.GONE);
+            exoRetries = 0;
+            if (exoPlayer != null && !exoCurrentUrl.isEmpty()) {
+                exoSpinner.setVisibility(View.VISIBLE);
+                exoPlayer.prepare();
+                exoPlayer.play();
+            }
+        }));
+        errBtns.addView(makePillBtn("Kapat", Color.parseColor("#33FFFFFF"), v -> emitExoEvent("close", makePosObj())));
+        exoErrBox.addView(errBtns);
+        FrameLayout.LayoutParams errLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER
+        );
+        exoErrBox.setLayoutParams(errLp);
+        exoErrBox.setVisibility(View.GONE);
+        exoRoot.addView(exoErrBox);
+
+        // Fullscreen HUD
+        exoHud = new FrameLayout(this);
+        exoHud.setLayoutParams(new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        exoHud.setVisibility(View.GONE);
+
+        // Top bar
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(20), dp(16), dp(20), dp(16));
+        GradientDrawable topGrad = new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] { Color.parseColor("#CC000000"), Color.TRANSPARENT }
+        );
+        topBar.setBackground(topGrad);
+        topBar.addView(makePillBtn("← Geri", Color.parseColor("#44000000"), v -> emitExoEvent("close", makePosObj())));
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setPadding(dp(12), 0, dp(12), 0);
+        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleCol.setLayoutParams(tcLp);
+        hudTitle = new TextView(this);
+        hudTitle.setTextColor(Color.WHITE);
+        hudTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        hudTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        hudTitle.setSingleLine(true);
+        hudTitle.setEllipsize(TextUtils.TruncateAt.END);
+        hudSub = new TextView(this);
+        hudSub.setTextColor(Color.parseColor("#CCFFFFFF"));
+        hudSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        hudSub.setSingleLine(true);
+        hudSub.setEllipsize(TextUtils.TruncateAt.END);
+        titleCol.addView(hudTitle);
+        titleCol.addView(hudSub);
+        topBar.addView(titleCol);
+
+        topBar.addView(makePillBtn("Ses / Alt", Color.parseColor("#44000000"), v -> openTracksDialog()));
+        btnAspect = makePillBtn("Tam", Color.parseColor("#44000000"), v -> cycleAspect());
+        topBar.addView(btnAspect);
+        exoHud.addView(topBar, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
+        ));
+
+        // Bottom bar
+        LinearLayout botWrap = new LinearLayout(this);
+        botWrap.setOrientation(LinearLayout.VERTICAL);
+        botWrap.setPadding(dp(20), dp(18), dp(20), dp(16));
+        GradientDrawable botGrad = new GradientDrawable(
+            GradientDrawable.Orientation.BOTTOM_TOP,
+            new int[] { Color.parseColor("#DD000000"), Color.TRANSPARENT }
+        );
+        botWrap.setBackground(botGrad);
+
+        hudSeekRow = new LinearLayout(this);
+        hudSeekRow.setOrientation(LinearLayout.HORIZONTAL);
+        hudSeekRow.setGravity(Gravity.CENTER_VERTICAL);
+        hudSeekRow.setPadding(0, 0, 0, dp(8));
+        hudTime = new TextView(this);
+        hudTime.setTextColor(Color.WHITE);
+        hudTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        hudTime.setText("0:00");
+        hudSeek = new SeekBar(this);
+        hudSeek.setMax(1000);
+        hudSeek.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#4C8DFF")));
+        hudSeek.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        LinearLayout.LayoutParams skLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        skLp.setMargins(dp(10), 0, dp(10), 0);
+        hudSeek.setLayoutParams(skLp);
+        hudSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser && exoPlayer != null && exoPlayer.getDuration() > 0) {
+                    hudTime.setText(fmtMs(exoPlayer.getDuration() * progress / 1000L));
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) { exoSeeking = true; resetHudTimer(); }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                if (exoPlayer != null && exoPlayer.getDuration() > 0) {
+                    exoPlayer.seekTo(exoPlayer.getDuration() * seekBar.getProgress() / 1000L);
+                }
+                exoSeeking = false;
+                resetHudTimer();
+            }
+        });
+        hudDur = new TextView(this);
+        hudDur.setTextColor(Color.WHITE);
+        hudDur.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        hudDur.setText("0:00");
+        hudSeekRow.addView(hudTime);
+        hudSeekRow.addView(hudSeek);
+        hudSeekRow.addView(hudDur);
+        botWrap.addView(hudSeekRow);
+
+        LinearLayout ctrlRow = new LinearLayout(this);
+        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
+        ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        hudLiveBadge = new TextView(this);
+        hudLiveBadge.setText("CANLI");
+        hudLiveBadge.setTextColor(Color.WHITE);
+        hudLiveBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        hudLiveBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        hudLiveBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable liveBg = new GradientDrawable();
+        liveBg.setColor(Color.parseColor("#EF4444"));
+        liveBg.setCornerRadius(dp(6));
+        hudLiveBadge.setBackground(liveBg);
+        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lvLp.setMargins(0, 0, dp(10), 0);
+        hudLiveBadge.setLayoutParams(lvLp);
+        ctrlRow.addView(hudLiveBadge);
+
+        btnPrev = makePillBtn("◀ Önceki", Color.parseColor("#33FFFFFF"), v -> {
+            JSObject d = new JSObject(); d.put("d", -1); emitExoEvent("step", d);
+        });
+        btnBack10 = makePillBtn("-10 sn", Color.parseColor("#33FFFFFF"), v -> {
+            if (exoPlayer != null) exoPlayer.seekTo(Math.max(0, exoPlayer.getCurrentPosition() - 10000L));
+        });
+        btnPlayPause = makePillBtn("⏸ Duraklat", Color.parseColor("#2563EB"), v -> togglePlayPause());
+        btnFwd10 = makePillBtn("+10 sn", Color.parseColor("#33FFFFFF"), v -> {
+            if (exoPlayer != null) exoPlayer.seekTo(exoPlayer.getCurrentPosition() + 10000L);
+        });
+        btnNext = makePillBtn("Sonraki ▶", Color.parseColor("#33FFFFFF"), v -> {
+            JSObject d = new JSObject(); d.put("d", 1); emitExoEvent("step", d);
+        });
+        ctrlRow.addView(btnPrev);
+        ctrlRow.addView(btnBack10);
+        ctrlRow.addView(btnPlayPause);
+        ctrlRow.addView(btnFwd10);
+        ctrlRow.addView(btnNext);
+
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        ctrlRow.addView(spacer);
+        ctrlRow.addView(makePillBtn("★ Favori", Color.parseColor("#33FFFFFF"), v -> emitExoEvent("fav", new JSObject())));
+
+        botWrap.addView(ctrlRow);
+        exoHud.addView(botWrap, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+        ));
+        exoRoot.addView(exoHud);
+
+        // Tap video: mini -> expand to fullscreen; fullscreen -> toggle HUD on/off cleanly
+        playerView.setOnClickListener(v -> {
+            if (exoMini) {
+                emitExoEvent("goFull", new JSObject());
+            } else {
+                if (exoHudVisible) hideExoHud();
+                else showExoHud();
+            }
+        });
+
+        content.addView(exoRoot, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+    }
+
+    private void buildExoPlayerIfNeeded(String bufMode) {
+        if (exoPlayer != null && bufMode.equals(exoBufMode)) return;
+        if (exoPlayer != null) {
+            try { exoPlayer.release(); } catch (Exception ignored) {}
+            exoPlayer = null;
+        }
+        exoBufMode = bufMode;
+
+        int minBuf = "low".equals(bufMode) ? 4000 : "norm".equals(bufMode) ? 10000 : 15000;
+        int maxBuf = "low".equals(bufMode) ? 15000 : "norm".equals(bufMode) ? 35000 : 50000;
+        int playBuf = "low".equals(bufMode) ? 800 : "norm".equals(bufMode) ? 1200 : 1500;
+        int rebuf = "low".equals(bufMode) ? 1500 : "norm".equals(bufMode) ? 2500 : 3500;
+
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setUserAgent("VLC/3.0.20 LibVLC/3.0.20")
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(20000);
+
+        DefaultExtractorsFactory extractors = new DefaultExtractorsFactory()
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+                    | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+            )
+            .setTsExtractorTimestampSearchBytes(600 * 188);
+
+        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this, extractors)
+            .setDataSourceFactory(httpFactory);
+
+        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setEnableDecoderFallback(true);
+
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+            .setBufferDurationsMs(minBuf, maxBuf, playBuf, rebuf)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build();
+
+        exoPlayer = new ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
+            .build();
+
+        exoPlayer.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                if (exoSpinner == null) return;
+                if (state == Player.STATE_BUFFERING) {
+                    exoSpinner.setVisibility(View.VISIBLE);
+                } else if (state == Player.STATE_READY) {
+                    exoRetries = 0;
+                    exoSpinner.setVisibility(View.GONE);
+                    exoErrBox.setVisibility(View.GONE);
+                    updatePlayPauseLabel();
+                } else if (state == Player.STATE_ENDED) {
+                    exoSpinner.setVisibility(View.GONE);
+                    if (!exoLive) emitExoEvent("ended", makePosObj());
+                }
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                updatePlayPauseLabel();
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                if (exoLive && exoRetries < 5) {
+                    exoRetries++;
+                    exoSpinner.setVisibility(View.VISIBLE);
+                    mainHandler.removeCallbacks(retryTask);
+                    mainHandler.postDelayed(retryTask, 1200L * exoRetries);
+                    return;
+                }
+                exoSpinner.setVisibility(View.GONE);
+                if (!exoMini) {
+                    exoErrText.setText("Yayın açılamadı (" + error.getErrorCodeName() + ").\nTekrar deneyin veya başka kanal seçin.");
+                    exoErrBox.setVisibility(View.VISIBLE);
+                }
+                JSObject err = new JSObject();
+                err.put("code", error.getErrorCodeName());
+                emitExoEvent("error", err);
+            }
+        });
+
+        playerView.setPlayer(exoPlayer);
+    }
+
+    void startExoPlay(String url, String title, String sub, boolean isLive, String aspect, String bufMode,
+                      boolean mini, double left, double top, double width, double height, double vw, double vh, long resumeMs) {
+        ensureExoUi();
+        buildExoPlayerIfNeeded(bufMode != null && !bufMode.isEmpty() ? bufMode : "high");
+        mainHandler.removeCallbacks(retryTask);
+
+        exoActive = true;
+        exoMini = mini;
+        exoLive = isLive;
+        exoCurrentUrl = url;
+        exoRetries = 0;
+
+        hudTitle.setText(title != null ? title : "");
+        hudSub.setText(sub != null ? sub : "");
+        hudLiveBadge.setVisibility(isLive ? View.VISIBLE : View.GONE);
+        hudSeekRow.setVisibility(isLive ? View.GONE : View.VISIBLE);
+        btnBack10.setVisibility(isLive ? View.GONE : View.VISIBLE);
+        btnFwd10.setVisibility(isLive ? View.GONE : View.VISIBLE);
+        btnPrev.setVisibility(isLive ? View.VISIBLE : View.GONE);
+        btnNext.setVisibility(isLive ? View.VISIBLE : View.GONE);
+        exoErrBox.setVisibility(View.GONE);
+        exoSpinner.setVisibility(View.VISIBLE);
+
+        applyExoAspect(aspect != null ? aspect : "fill");
+        applyExoLayout(mini, left, top, width, height, vw, vh);
+        exoRoot.setVisibility(View.VISIBLE);
+
+        if (!mini) {
+            playerFullscreen = true;
+            applyImmersive(this, true);
+            showExoHud();
+        } else {
+            hideExoHud();
+        }
+
+        MediaItem mediaItem = MediaItem.fromUri(Uri.parse(url));
+        exoPlayer.setMediaItem(mediaItem);
+        exoPlayer.prepare();
+        if (!isLive && resumeMs > 5000L) {
+            exoPlayer.seekTo(resumeMs);
+        }
+        exoPlayer.setPlayWhenReady(true);
+
+        mainHandler.removeCallbacks(tickTask);
+        mainHandler.postDelayed(tickTask, 1000);
+    }
+
+    void applyExoLayout(boolean mini, double left, double top, double width, double height, double vw, double vh) {
+        if (exoRoot == null) return;
+        exoMini = mini;
+        FrameLayout.LayoutParams lp;
+        if (mini && width > 10 && height > 10 && vw > 0 && vh > 0) {
+            WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+            int wvW = wv != null && wv.getWidth() > 0 ? wv.getWidth() : getResources().getDisplayMetrics().widthPixels;
+            int wvH = wv != null && wv.getHeight() > 0 ? wv.getHeight() : getResources().getDisplayMetrics().heightPixels;
+            int[] loc = new int[2];
+            if (wv != null) wv.getLocationInWindow(loc);
+            float sx = (float) (wvW / vw);
+            float sy = (float) (wvH / vh);
+            lp = new FrameLayout.LayoutParams(Math.max(1, Math.round((float) width * sx)), Math.max(1, Math.round((float) height * sy)));
+            lp.leftMargin = loc[0] + Math.round((float) left * sx);
+            lp.topMargin = loc[1] + Math.round((float) top * sy);
+            exoRoot.setFocusable(false);
+            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            hideExoHud();
+        } else {
+            lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            exoRoot.setFocusable(true);
+            applyExoAspect(exoAspect);
+        }
+        exoRoot.setLayoutParams(lp);
+    }
+
+    void setExoFullscreenMode(boolean full, double left, double top, double width, double height, double vw, double vh) {
+        if (!exoActive || exoRoot == null) return;
+        if (full) {
+            exoMini = false;
+            playerFullscreen = true;
+            applyImmersive(this, true);
+            applyExoLayout(false, 0, 0, 0, 0, 0, 0);
+            showExoHud();
+        } else {
+            playerFullscreen = false;
+            applyImmersive(this, false);
+            applyExoLayout(true, left, top, width, height, vw, vh);
+        }
+    }
+
+    void stopExo() {
+        mainHandler.removeCallbacks(hideHudTask);
+        mainHandler.removeCallbacks(retryTask);
+        mainHandler.removeCallbacks(tickTask);
+        if (exoActive) emitProgress();
+        exoActive = false;
+        exoMini = false;
+        exoCurrentUrl = "";
+        if (exoPlayer != null) {
+            try { exoPlayer.stop(); exoPlayer.clearMediaItems(); } catch (Exception ignored) {}
+        }
+        if (exoRoot != null) {
+            exoRoot.setVisibility(View.GONE);
+        }
+        if (playerFullscreen) {
+            playerFullscreen = false;
+            applyImmersive(this, false);
+        }
+    }
+
+    private void releaseExo() {
+        stopExo();
+        if (exoPlayer != null) {
+            try { exoPlayer.release(); } catch (Exception ignored) {}
+            exoPlayer = null;
+        }
+    }
+
+    private void applyExoAspect(String aspect) {
+        exoAspect = aspect;
+        if (playerView != null && !exoMini) {
+            if ("cover".equals(aspect)) playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+            else if ("contain".equals(aspect)) playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            else playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
+        }
+        if (btnAspect != null) {
+            btnAspect.setText("cover".equals(aspect) ? "Doldur" : "contain".equals(aspect) ? "16:9" : "Tam");
+        }
+    }
+
+    private void cycleAspect() {
+        String next = "fill".equals(exoAspect) ? "cover" : "cover".equals(exoAspect) ? "contain" : "fill";
+        applyExoAspect(next);
+        JSObject d = new JSObject();
+        d.put("aspect", next);
+        emitExoEvent("aspect", d);
+    }
+
+    private void togglePlayPause() {
+        if (exoPlayer == null) return;
+        if (exoPlayer.isPlaying()) exoPlayer.pause();
+        else exoPlayer.play();
+        updatePlayPauseLabel();
+    }
+
+    private void updatePlayPauseLabel() {
+        if (btnPlayPause == null || exoPlayer == null) return;
+        btnPlayPause.setText(exoPlayer.isPlaying() ? "⏸ Duraklat" : "▶ Oynat");
+    }
+
+    private void showExoHud() {
+        if (exoHud == null || exoMini) return;
+        exoHudVisible = true;
+        exoHud.setVisibility(View.VISIBLE);
+        resetHudTimer();
+    }
+
+    private void hideExoHud() {
+        if (exoHud == null) return;
+        exoHudVisible = false;
+        exoHud.setVisibility(View.GONE);
+        mainHandler.removeCallbacks(hideHudTask);
+        if (playerFullscreen) applyImmersive(this, true);
+    }
+
+    private void resetHudTimer() {
+        mainHandler.removeCallbacks(hideHudTask);
+        mainHandler.postDelayed(hideHudTask, 4000);
+    }
+
+    private void updateProgressUi() {
+        if (exoPlayer == null || exoLive || exoSeeking) return;
+        long pos = Math.max(0, exoPlayer.getCurrentPosition());
+        long dur = exoPlayer.getDuration();
+        if (dur > 0) {
+            hudTime.setText(fmtMs(pos));
+            hudDur.setText(fmtMs(dur));
+            hudSeek.setProgress((int) (pos * 1000L / dur));
+        }
+        if (pos % 5000L < 1100L) emitProgress();
+    }
+
+    private JSObject makePosObj() {
+        JSObject o = new JSObject();
+        if (exoPlayer != null && !exoLive) {
+            long dur = exoPlayer.getDuration();
+            if (dur > 0) {
+                o.put("pos", exoPlayer.getCurrentPosition() / 1000.0);
+                o.put("dur", dur / 1000.0);
+            }
+        }
+        return o;
+    }
+
+    private void emitProgress() {
+        if (!exoLive && exoPlayer != null && exoPlayer.getDuration() > 30000L) {
+            emitExoEvent("progress", makePosObj());
+        }
+    }
+
+    private void openTracksDialog() {
+        if (exoPlayer == null) return;
+        Tracks tracks = exoPlayer.getCurrentTracks();
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+
+        for (Tracks.Group g : tracks.getGroups()) {
+            int type = g.getType();
+            if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue;
+            TrackGroup tg = g.getMediaTrackGroup();
+            String prefix = type == C.TRACK_TYPE_AUDIO ? "🔊 Ses: " : "💬 Altyazı: ";
+            for (int i = 0; i < g.length; i++) {
+                if (!g.isTrackSupported(i)) continue;
+                androidx.media3.common.Format f = tg.getFormat(i);
+                String lang = f.label != null ? f.label : (f.language != null ? f.language.toUpperCase(Locale.ROOT) : "Kanal " + (i + 1));
+                boolean sel = g.isTrackSelected(i);
+                labels.add((sel ? "✓ " : "   ") + prefix + lang);
+                final int idx = i;
+                actions.add(() -> {
+                    exoPlayer.setTrackSelectionParameters(
+                        exoPlayer.getTrackSelectionParameters().buildUpon()
+                            .setTrackTypeDisabled(type, false)
+                            .setOverrideForType(new TrackSelectionOverride(tg, idx))
+                            .build()
+                    );
+                });
+            }
+        }
+        labels.add("💬 Altyazıyı Kapat");
+        actions.add(() -> exoPlayer.setTrackSelectionParameters(
+            exoPlayer.getTrackSelectionParameters().buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+        ));
+
+        new AlertDialog.Builder(this)
+            .setTitle("Ses ve Altyazı")
+            .setItems(labels.toArray(new String[0]), (d, which) -> {
+                actions.get(which).run();
+                if (playerFullscreen) applyImmersive(this, true);
+            })
+            .setOnDismissListener(d -> {
+                if (playerFullscreen) applyImmersive(this, true);
+            })
+            .show();
+    }
+
+    private static String fmtMs(long ms) {
+        long s = Math.max(0, ms / 1000L);
+        long h = s / 3600L, m = (s % 3600L) / 60L, sec = s % 60L;
+        return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, sec) : String.format(Locale.US, "%d:%02d", m, sec);
+    }
+
+    private void emitExoEvent(String type, JSObject payload) {
+        if (pluginInstance != null) {
+            payload.put("type", type);
+            pluginInstance.emitEvent(payload);
         }
     }
 
@@ -347,6 +1139,16 @@ public class MainActivity extends BridgeActivity {
     @CapacitorPlugin(name = "OGNative")
     public static class OGNativePlugin extends Plugin {
 
+        @Override
+        public void load() {
+            pluginInstance = this;
+            super.load();
+        }
+
+        void emitEvent(JSObject data) {
+            notifyListeners("exoEvent", data);
+        }
+
         @PluginMethod
         public void setFullscreen(PluginCall call) {
             boolean full = Boolean.TRUE.equals(call.getBoolean("full", false));
@@ -362,7 +1164,73 @@ public class MainActivity extends BridgeActivity {
         public void getProxy(PluginCall call) {
             JSObject ret = new JSObject();
             ret.put("base", getProxyBase());
+            ret.put("exo", true);
             call.resolve(ret);
+        }
+
+        @PluginMethod
+        public void exoPlay(PluginCall call) {
+            String url = call.getString("url", "");
+            String title = call.getString("title", "");
+            String sub = call.getString("sub", "");
+            boolean isLive = Boolean.TRUE.equals(call.getBoolean("isLive", true));
+            String aspect = call.getString("aspect", "fill");
+            String buf = call.getString("buf", "high");
+            boolean mini = Boolean.TRUE.equals(call.getBoolean("mini", false));
+            double left = call.getDouble("left", 0.0);
+            double top = call.getDouble("top", 0.0);
+            double width = call.getDouble("width", 0.0);
+            double height = call.getDouble("height", 0.0);
+            double vw = call.getDouble("vw", 0.0);
+            double vh = call.getDouble("vh", 0.0);
+            long resumeMs = Math.round(call.getDouble("resumeSec", 0.0) * 1000.0);
+
+            MainActivity act = instance;
+            if (act != null && !url.isEmpty()) {
+                act.runOnUiThread(() -> act.startExoPlay(url, title, sub, isLive, aspect, buf, mini, left, top, width, height, vw, vh, resumeMs));
+            }
+            call.resolve();
+        }
+
+        @PluginMethod
+        public void exoUpdateBounds(PluginCall call) {
+            boolean mini = Boolean.TRUE.equals(call.getBoolean("mini", true));
+            double left = call.getDouble("left", 0.0);
+            double top = call.getDouble("top", 0.0);
+            double width = call.getDouble("width", 0.0);
+            double height = call.getDouble("height", 0.0);
+            double vw = call.getDouble("vw", 0.0);
+            double vh = call.getDouble("vh", 0.0);
+            MainActivity act = instance;
+            if (act != null) {
+                act.runOnUiThread(() -> act.applyExoLayout(mini, left, top, width, height, vw, vh));
+            }
+            call.resolve();
+        }
+
+        @PluginMethod
+        public void exoSetFullscreen(PluginCall call) {
+            boolean full = Boolean.TRUE.equals(call.getBoolean("full", true));
+            double left = call.getDouble("left", 0.0);
+            double top = call.getDouble("top", 0.0);
+            double width = call.getDouble("width", 0.0);
+            double height = call.getDouble("height", 0.0);
+            double vw = call.getDouble("vw", 0.0);
+            double vh = call.getDouble("vh", 0.0);
+            MainActivity act = instance;
+            if (act != null) {
+                act.runOnUiThread(() -> act.setExoFullscreenMode(full, left, top, width, height, vw, vh));
+            }
+            call.resolve();
+        }
+
+        @PluginMethod
+        public void exoStop(PluginCall call) {
+            MainActivity act = instance;
+            if (act != null) {
+                act.runOnUiThread(act::stopExo);
+            }
+            call.resolve();
         }
     }
 }
