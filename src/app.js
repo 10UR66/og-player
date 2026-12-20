@@ -72,7 +72,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.0.0';
+const APP_VER = '2.1.0';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -502,6 +502,7 @@ function placeMini() {
 function playMini(x) {
   const queue = view.filter(v => v.kind === 'live'); P.queue = queue; P.qi = Math.max(0, queue.indexOf(x)); P.mini = true;
   if (useExo()) {
+    document.body.classList.remove('exofs');
     $('#player').hidden = true;
     loadItem(x); updateSide(x);
     return;
@@ -518,6 +519,7 @@ function activateLive(x, full) {
 function goFull() {
   if (!P.mini) return; P.mini = false; P.returnMini = true;
   if (P.exoActive && hasExo) {
+    document.body.classList.add('exofs');
     Capacitor.Plugins.OGNative.exoSetFullscreen({ full: true }).catch(() => { });
     acquireWake();
     return;
@@ -693,7 +695,7 @@ function openSettings() {
   <div class="fld"><label>Tema</label>${sel('s_theme', S.theme, [['dark', 'Koyu'], ['light', 'Açık'], ['auto', 'Sistemi izle']])}</div>
   <div class="fld"><label>Oynatıcı motoru</label>${sel('s_engine', S.engine, [['auto', hasExo ? 'Otomatik (Donanım ExoPlayer)' : 'Otomatik (önerilen)'], ...(hasExo ? [['exo', 'ExoPlayer (Donanım — donmasız)']] : []), ['hls', 'hls.js (kalite/ses seçimi)'], ['native', 'Yerel WebView'], ['mpegts', 'MPEG-TS (.ts yayınlar)']])}</div>
   <div class="fld"><label>Tampon süresi (donma önleyici)</label>${sel('s_buf', S.buf, [['high', 'Yüksek — Donma önleyici (önerilen)'], ['norm', 'Normal'], ['low', 'Düşük gecikme']])}</div>
-  <div class="fld"><label>Xtream canlı yayın biçimi</label>${sel('s_xfmt', S.xfmt, [['m3u8', 'm3u8 (HLS)'], ['ts', 'ts (MPEG-TS)']])}</div>
+  <div class="fld"><label>Xtream canlı yayın biçimi</label>${sel('s_xfmt', S.xfmt, [['ts', 'ts (MPEG-TS — Kesintisiz akış, TV için önerilen)'], ['m3u8', 'm3u8 (HLS — Parçalı akış)']])}</div>
   <div class="fld"><label>Varsayılan görüntü oranı</label>${sel('s_aspect', S.aspect, [['fill', 'Tam ekran (ekranı kapla)'], ['cover', 'Doldur (orantılı kırp)'], ['contain', '16:9 (sığdır)']])}</div>
   <div class="fld"><label>Oynatıcıyı tam ekran aç</label>${sel('s_fs', S.fsOpen ? '1' : '0', [['1', 'Evet'], ['0', 'Hayır']])}</div>
   <div class="fld"><label>Program rehberini otomatik güncelle</label>${sel('s_epg', S.epgAuto ? '1' : '0', [['1', 'Evet'], ['0', 'Hayır']])}</div>
@@ -801,6 +803,7 @@ https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlaze
 const V = $('#vid');
 const P = { mini: false, returnMini: false, fs: false, exoActive: false, dw: 0, item: null, queue: [], qi: 0, hls: null, mp: null, order: [], ei: 0, live: false, playing: false, wd: 0, idle: 0, sleep: 0, sleepT: 0, lastSave: 0, wl: null, netRetry: 0, mediaRetry: 0, retryT: 0, started: false };
 const urlOf = it => fixHost(it, it.xl ? it.u + '.' + S.xfmt : it.u);
+const altUrlOf = it => (it && it.xl) ? fixHost(it, it.u + '.' + (S.xfmt === 'ts' ? 'm3u8' : 'ts')) : '';
 const extOf = u => { const m = /\.(m3u8|ts|mp4|mkv|avi|mov|webm|m4v|flv)(?:\?|#|$)/i.exec(u.split('?')[0] + (u.includes('?') ? '?' : '')); return m ? m[1].toLowerCase() : ''; };
 const hasNativeFs = () => !!(window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.OGNative);
 function openPlayer(item, queue, qi) {
@@ -808,6 +811,7 @@ function openPlayer(item, queue, qi) {
   P.queue = queue && queue.length ? queue : [item]; P.qi = Math.max(0, qi);
   if (useExo()) {
     $('#player').hidden = true;
+    document.body.classList.add('exofs');
     acquireWake(); loadItem(item);
     return;
   }
@@ -841,17 +845,18 @@ function loadItem(item) {
   const url = urlOf(item);
   if (keepExo) {
     P.exoActive = true; P.engine = 'exo';
+    if (!P.mini) document.body.classList.add('exofs');
     const nn = item.kind === 'live' ? nowNext(item) : null;
     const sub = nn ? `${hm(nn.cur[0])}–${hm(nn.cur[1])}  ${nn.cur[2]}` + (nn.next ? `  ›  ${nn.next[2]}` : '') : (item.g || '');
     const pr = !P.live ? prog[item.k] : null;
     const resumeSec = (pr && pr.d && pr.t > 10 && pr.t / pr.d < 0.95) ? Math.floor(pr.t) : 0;
     const b = P.mini ? slotBounds() : { left: 0, top: 0, width: 0, height: 0, vw: innerWidth, vh: innerHeight };
     Capacitor.Plugins.OGNative.exoPlay({
-      url, title: item.n || '', subtitle: sub, live: P.live, full: !P.mini,
+      url, altUrl: altUrlOf(item), title: item.n || '', sub, subtitle: sub, isLive: P.live, live: P.live, mini: P.mini, full: !P.mini,
       aspect: S.aspect, buf: S.buf, resumeSec,
       left: b.left, top: b.top, width: b.width, height: b.height, vw: b.vw, vh: b.vh
     }).catch(() => { });
-    if (item.pid) { clearTimeout(P.healT); P.healT = setTimeout(() => { if (P.item === item && !P.playing && !P.healed) tryHeal(null, true); }, 8000); }
+    if (item.pid) { clearTimeout(P.healT); P.healT = setTimeout(() => { if (P.item === item && !P.playing && !P.healed) tryHeal(null, true); }, 12000); }
     return;
   }
   const ext = extOf(url), pref = S.engine;
@@ -870,6 +875,7 @@ function loadItem(item) {
 }
 function stopEngine() {
   clearTimeout(P.wd); clearTimeout(P.retryT); clearTimeout(P.healT);
+  document.body.classList.remove('exofs');
   if (P.exoActive) { P.exoActive = false; try { Capacitor.Plugins.OGNative.exoStop().catch(() => { }); } catch { } }
   if (P.hls) { try { P.hls.destroy(); } catch { } P.hls = null; }
   if (P.mp) { try { P.mp.pause(); P.mp.unload(); P.mp.detachMediaElement(); P.mp.destroy(); } catch { } P.mp = null; }
@@ -1017,10 +1023,11 @@ function doClose() {
   saveProgress(true); clearTimeout(P.sleepT); P.sleep = 0; $('#pmenu').hidden = true; document.body.style.overflow = '';
   try { P.wl && P.wl.release(); const K = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.KeepAwake; if (K) K.allowSleep(); } catch { } P.wl = null;
   if (P.exoActive) {
+    document.body.classList.remove('exofs');
     if (P.returnMini && P.item && P.item.kind === 'live' && tab === 'live' && isWide()) {
       P.returnMini = false; P.mini = true;
-      Capacitor.Plugins.OGNative.exoSetFullscreen({ full: false }).catch(() => { });
-      placeMini();
+      const b = slotBounds();
+      Capacitor.Plugins.OGNative.exoSetFullscreen({ full: false, left: b.left, top: b.top, width: b.width, height: b.height, vw: b.vw, vh: b.vh }).catch(() => { });
       const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();
       zone = 'list'; const ix = view.indexOf(P.item); if (ix >= 0) li = ix; ensureVisible(); paint(true); updateSide(P.item);
       return;
@@ -1441,6 +1448,13 @@ if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() =
       const r = await Capacitor.Plugins.OGNative.getProxy();
       nativeProxy = (r && r.base) || '';
       hasExo = !!(r && r.exo);
+      if (hasExo && !S._v21) {
+        S.xfmt = 'ts';
+        S.engine = 'auto';
+        S.buf = 'high';
+        S._v21 = 1;
+        saveSt();
+      }
       if (hasExo && Capacitor.Plugins.OGNative.addListener) {
         Capacitor.Plugins.OGNative.addListener('exoEvent', ev => {
           if (!ev || !ev.type) return;
@@ -1450,6 +1464,7 @@ if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() =
           else if (ev.type === 'step') { step(ev.d || 1); }
           else if (ev.type === 'goFull') { goFull(); }
           else if (ev.type === 'aspect' && ev.aspect) { S.aspect = ev.aspect; saveSt(); }
+          else if (ev.type === 'xfmt' && ev.xfmt) { S.xfmt = ev.xfmt; saveSt(); toast('Yayın biçimi: ' + ev.xfmt.toUpperCase(), 1500); }
           else if (ev.type === 'fav' && P.item) { toggleFav(P.item); toast(favs.has(P.item.k) ? 'Favorilere eklendi' : 'Favorilerden çıkarıldı', 1600); }
           else if (ev.type === 'ended') {
             if (ev.dur > 30) saveExoProgress(ev.pos, ev.dur);

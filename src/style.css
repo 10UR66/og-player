@@ -477,6 +477,8 @@ html[data-skin=v28] .v8c:focus-visible .v8in{border-color:#fff}
 
 #prec{color:#ff5a5a}#prec.on{background:#d32f2f;color:#fff;animation:recp 1.2s ease-in-out infinite}@keyframes recp{50%{opacity:.55}}#prec[hidden]{display:none}
 /* Tam ekran oynatıcı açıkken arkadaki arayüz çizilmesin ve animasyonlar dursun (donma/takılma önleyici) */
+body.exofs{background:#000!important}
+body.exofs #app,body.exofs #scene,body.exofs #otabar{display:none!important}
 html:has(#player:not([hidden]):not(.mini)) #app{visibility:hidden}
 html:has(#player:not([hidden]):not(.mini)) #app *,html:has(#player:not([hidden]):not(.mini)) #app *::before,html:has(#player:not([hidden]):not(.mini)) #app *::after{animation-play-state:paused!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 /* Giriş ekranı: arkadaki ana ekran görünmesin, seçili sekme yazısı okunsun, kısa (TV) ekranlara sığsın */
