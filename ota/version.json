@@ -1,5 +1,5 @@
 {
-  "ver": "2.0.0",
-  "native": "2.0.0",
-  "note": "Donanimsal Media3 ExoPlayer (donmasiz 4K/HEVC), Guidaplayer tarzi ferah TV arayuzu ve ana ekran Guncel mi? butonu"
+  "ver": "2.1.0",
+  "native": "2.1.0",
+  "note": "Donmasiz Xtream MPEG-TS (.ts) kesintisiz akis, sifir-GPU HWC donanim katmani, 4K RAM tampon koruyucu ve TS/HLS anlik gecis"
 }
