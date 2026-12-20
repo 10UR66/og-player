@@ -65,6 +65,7 @@ const ASPECT_BTN = { fill: 'Tam', cover: 'Doldur', contain: '16:9' };
 const ASPECT_TR = { fill: 'Tam ekran (ekranı kapla)', cover: 'Doldur (yakınlaştır)', contain: '16:9 (orijinal oran)' };
 let nativeProxy = '';
 let hasExo = false;
+let hasApkInstaller = false;
 const useExo = () => hasExo && (S.engine === 'auto' || S.engine === 'exo');
 let playlists = LS.get('pl', []);
 let activePid = LS.get('act', 'all');
@@ -72,7 +73,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.1.0';
+const APP_VER = '2.2.0';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -1186,6 +1187,7 @@ function navKey(e, roots) {
   if (spatial(e, roots)) { e.preventDefault(); return true; } return false;
 }
 function handleBack() {
+  if (!$('#otabar').hidden) { $('#otabar').hidden = true; return true; }
   if (!$('#welcome').hidden) { if (playlists.length) { hideLogin(); return true; } return false; }
   if (!$('#modal').hidden) { closeModal(); return true; }
   if (P.exoActive && !P.mini) { doClose(); return true; }
@@ -1214,6 +1216,17 @@ function listKey(e) {
 function mainKey(e) {
   const k = e.key, el = document.activeElement, typing = el && /INPUT|TEXTAREA/.test(el.tagName) && el.type !== 'range';
   if (k === 'Escape' || k === 'BrowserBack' || (k === 'Backspace' && !typing)) { if (handleBack()) e.preventDefault(); return; }
+  if (!$('#otabar').hidden) {
+    if (ARROWS.includes(k)) {
+      if (!el || !$('#otabar').contains(el)) { const b = $('#otabar .btn'); if (b) { e.preventDefault(); b.focus(); } return; }
+      navKey(e, [$('#otabar')]);
+      return;
+    }
+    if (k === 'Enter' || k === ' ') {
+      if (!el || !$('#otabar').contains(el)) { const b = $('#otabar .btn'); if (b) { e.preventDefault(); b.click(); } }
+      return;
+    }
+  }
   if (tab === 'home') {
     if (ARROWS.includes(k)) {
       if (!el || el === document.body) { const b = $('.hc.live,.v8c.movie'); if (b) { e.preventDefault(); b.focus(); } return; }
@@ -1345,13 +1358,13 @@ function skinHome28(h, name) {
   const histN = Object.values(prog).filter(v => v.kind !== 'live').length;
   const card = (id, ttl, lab, n, unit, sub, live) => `<button class="v8c ${id}" data-tab="${id}"><i class="v8r"></i><span class="v8in"><span class="v8g"></span><span class="v8i">${V8_ICO[id]}</span><span class="v8sh"></span><span class="v8lab">${lab}</span><span class="v8sub"><i style="background:${live ? '#FF3D71' : '#FFD36B'}"></i>${esc(sub)}</span><span class="v8tt">${ttl}</span><span class="v8n">${nf(n)}<small>${unit}</small></span></span></button>`;
   const dk = (q, nm, sub, cl, ic) => `<button class="v8dk" data-q="${q}"><span class="v8di" style="background:linear-gradient(145deg,${cl})">${svg(ic)}</span><b>${nm}</b><small>${esc(sub)}</small></button>`;
-  /* arka plan afiş şeridi */
+  /* hafif statik arka plan afiş duvarı (60fps, sıfır GPU kasılması) */
   let wall = '';
   if (S.fx !== 'off') {
-    const urls = []; [data.movie, data.series].forEach(arr => { const step = Math.max(1, Math.floor(Math.min(arr.length, 2000) / 24)); for (let i = 0; i < arr.length && urls.length < 48; i += step) if (arr[i].l) urls.push(arr[i].l); });
+    const urls = []; [data.movie, data.series].forEach(arr => { const step = Math.max(1, Math.floor(Math.min(arr.length, 1500) / 10)); for (let i = 0; i < arr.length && urls.length < 18; i += step) if (arr[i].l) urls.push(arr[i].l); });
     const tile = (i) => { const u = urls[i % Math.max(1, urls.length)]; const hu = (i * 47) % 360; return `<span class="v8p" style="--h:${hu}">${urls.length ? `<img src="${esc(u)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</span>`; };
-    const mrow = (cl, off) => { let t = ''; for (let i = 0; i < 8; i++) t += tile(off + i); return `<div class="v8m ${cl}">${t}${t}</div>`; };
-    wall = `<div class="v8wall"><div class="v8wi">${mrow('a', 0)}${mrow('b', 8)}${mrow('a', 16)}</div></div>`;
+    const mrow = (off) => { let t = ''; for (let i = 0; i < 6; i++) t += tile(off + i); return `<div class="v8m">${t}</div>`; };
+    wall = `<div class="v8wall"><div class="v8wi">${mrow(0)}${mrow(6)}${mrow(12)}</div></div>`;
   }
   h.innerHTML = wall + `<div class="v8"><div class="v8t"><div class="v8lg">${logoSvg(54)}<span class="v8bn">OG <b>PLAYER</b></span></div><button class="v8pf" data-act="plchoose"><i>${esc((name || '?').trim().charAt(0).toUpperCase())}</i>${esc(name)} ▾</button><span class="v8sp"></span>${st ? `<span class="v8st"><i class="${stOk ? '' : 'bad'}"></i>${esc(st)}</span>` : ''}<div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>
   <div class="v8cs"><div class="v8bm"></div><i class="v8s s1"></i><i class="v8s s2"></i><i class="v8s s3"></i>${card('live', 'Canlı TV', 'TÜM KANALLAR', data.live.length, 'kanal', liveSub, true)}${card('movie', 'Filmler', 'FİLMLER', data.movie.length, 'film', movieSub, false)}${card('series', 'Diziler', 'DİZİLER', data.series.length, 'dizi', seriesSub, false)}</div>
@@ -1403,13 +1416,20 @@ function skinHome(h, name) {
 const OTA_BASE = 'https://raw.githubusercontent.com/10UR66/og-player/main/ota/';
 const REL_URL = 'https://github.com/10UR66/og-player/releases/latest';
 const cmpVer = (a, b) => { a = String(a).split('.'); b = String(b).split('.'); for (let i = 0; i < 3; i++) { const d = (+a[i] || 0) - (+b[i] || 0); if (d) return d; } return 0; };
-let otaBusy = false;
+let otaBusy = false, otaInfo = null;
 function otaBar(kind, j) {
   const b = $('#otabar'); if (!b) return;
-  b.innerHTML = kind === 'native'
-    ? `<span>Yeni uygulama sürümü <b>v${esc(j.ver)}</b> çıktı. Kurulum dosyasını indirmen gerekiyor.</span><button class="btn" data-ota="open">İndirme sayfası</button><button class="btn sec" data-ota="later">Sonra</button>`
-    : `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button class="btn" data-ota="apply">Güncelle</button><button class="btn sec" data-ota="later">Sonra</button>`;
+  otaInfo = j || null;
+  if (kind === 'native') {
+    const canAuto = hasApkInstaller && j && j.apk;
+    b.innerHTML = canAuto
+      ? `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button class="btn" data-ota="apk">Hemen İndir ve Kur</button><button class="btn sec" data-ota="later">Sonra</button>`
+      : `<span>Yeni uygulama sürümü <b>v${esc(j.ver)}</b> çıktı. Kurulum dosyasını indirmen gerekiyor.</span><button class="btn" data-ota="open">İndirme sayfası</button><button class="btn sec" data-ota="later">Sonra</button>`;
+  } else {
+    b.innerHTML = `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button class="btn" data-ota="apply">Güncelle</button><button class="btn sec" data-ota="later">Sonra</button>`;
+  }
   b.hidden = false;
+  setTimeout(() => { const btn = b.querySelector('.btn'); if (btn) btn.focus({ preventScroll: true }); }, 40);
 }
 async function otaCheck(manual) {
   try {
@@ -1437,7 +1457,13 @@ async function otaApply() {
 function openExternal(u) { try { const A = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App; if (A && A.openUrl) return A.openUrl({ url: u }); } catch { } window.open(u, '_blank'); }
 document.addEventListener('click', e => {
   const t = e.target.closest && e.target.closest('[data-ota]'); if (!t) return; const a = t.dataset.ota;
-  if (a === 'apply') otaApply(); else if (a === 'open') { openExternal(REL_URL); } else $('#otabar').hidden = true;
+  if (a === 'apply') otaApply();
+  else if (a === 'apk' && hasApkInstaller && otaInfo && otaInfo.apk) {
+    $('#otabar').hidden = true;
+    busy('Yeni sürüm indiriliyor…');
+    Capacitor.Plugins.OGNative.installApk({ url: otaInfo.apk }).catch(() => { busy(false); openExternal(REL_URL); });
+  } else if (a === 'open') { $('#otabar').hidden = true; openExternal((otaInfo && otaInfo.apk) || REL_URL); }
+  else $('#otabar').hidden = true;
 });
 setTimeout(() => { try { localStorage.setItem('og.ota.n', '0'); if (!window.__ogOta && !localStorage.getItem('og.ota.v')) idb.del('ota:html'); } catch { } }, 5000);
 if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() => otaCheck(false), 6 * 3600 * 1000); }
@@ -1448,6 +1474,7 @@ if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() =
       const r = await Capacitor.Plugins.OGNative.getProxy();
       nativeProxy = (r && r.base) || '';
       hasExo = !!(r && r.exo);
+      hasApkInstaller = !!(r && r.apkInstaller);
       if (hasExo && !S._v21) {
         S.xfmt = 'ts';
         S.engine = 'auto';
@@ -1458,6 +1485,12 @@ if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() =
       if (hasExo && Capacitor.Plugins.OGNative.addListener) {
         Capacitor.Plugins.OGNative.addListener('exoEvent', ev => {
           if (!ev || !ev.type) return;
+          if (ev.type === 'apkProgress') {
+            busy('Güncelleme indiriliyor… ' + (ev.pct >= 0 ? '%' + ev.pct + ' (' + ev.mb + ' / ' + ev.totalMb + ' MB)' : ev.mb + ' MB'));
+            return;
+          }
+          if (ev.type === 'apkDone') { busy(false); toast('İndirildi · kurulum açılıyor…', 4000); return; }
+          if (ev.type === 'apkError') { busy(false); toast('Otomatik indirme başarısız: ' + (ev.message || ''), 4500); openExternal(REL_URL); return; }
           if (ev.type === 'ready') { P.playing = true; P.started = true; clearTimeout(P.healT); }
           else if (ev.type === 'progress') { saveExoProgress(ev.pos, ev.dur); }
           else if (ev.type === 'close') { if (ev.dur > 30) saveExoProgress(ev.pos, ev.dur); doClose(); }
