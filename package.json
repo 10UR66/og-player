@@ -1,7 +1,7 @@
 {
   "name": "og-player",
   "productName": "OG Player",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "OG Player - M3U/Xtream IPTV oynatıcı (Android ve Windows)",
   "main": "electron/main.js",
   "author": "Onur",
