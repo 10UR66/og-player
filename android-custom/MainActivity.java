@@ -2,6 +2,7 @@ package tr.onur.ogplayer;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -26,6 +27,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -56,6 +58,8 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -1317,6 +1321,95 @@ public class MainActivity extends BridgeActivity {
         return out.toString();
     }
 
+    void downloadAndInstallApk(String apkUrl) {
+        PROXY_POOL.execute(() -> {
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            FileOutputStream fos = null;
+            try {
+                URL current = new URL(apkUrl);
+                int redirects = 0;
+                while (true) {
+                    conn = (HttpURLConnection) current.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestProperty("User-Agent", "OG-Player-Updater");
+                    int code = conn.getResponseCode();
+                    if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && redirects < 8) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) break;
+                        current = new URL(current, loc);
+                        redirects++;
+                        continue;
+                    }
+                    break;
+                }
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    throw new IOException("HTTP " + status);
+                }
+                long total = conn.getContentLengthLong();
+                File outFile = new File(getCacheDir(), "OG-Player-update.apk");
+                if (outFile.exists()) outFile.delete();
+                in = conn.getInputStream();
+                fos = new FileOutputStream(outFile);
+                byte[] buf = new byte[32768];
+                long done = 0;
+                long lastEmit = 0;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    fos.write(buf, 0, n);
+                    done += n;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmit >= 250) {
+                        lastEmit = now;
+                        JSObject p = new JSObject();
+                        p.put("pct", total > 0 ? (int) Math.min(99, (done * 100L) / total) : -1);
+                        p.put("mb", Math.round(done / 10485.76) / 100.0);
+                        p.put("totalMb", total > 0 ? Math.round(total / 10485.76) / 100.0 : 0);
+                        mainHandler.post(() -> emitExoEvent("apkProgress", p));
+                    }
+                }
+                fos.flush();
+                fos.close();
+                fos = null;
+                in.close();
+                in = null;
+                conn.disconnect();
+                conn = null;
+
+                mainHandler.post(() -> {
+                    JSObject ok = new JSObject();
+                    ok.put("pct", 100);
+                    emitExoEvent("apkDone", ok);
+                    try {
+                        Uri apkUri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".fileprovider", outFile);
+                        Intent intent = new Intent(Intent.ACTION_VIEW);
+                        intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception ex) {
+                        JSObject err = new JSObject();
+                        err.put("message", ex.getMessage() != null ? ex.getMessage() : "Kurulum başlatılamadı");
+                        emitExoEvent("apkError", err);
+                    }
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    JSObject err = new JSObject();
+                    err.put("message", e.getMessage() != null ? e.getMessage() : "İndirme hatası");
+                    emitExoEvent("apkError", err);
+                });
+            } finally {
+                if (fos != null) { try { fos.close(); } catch (IOException ignored) {} }
+                if (in != null) { try { in.close(); } catch (IOException ignored) {} }
+                if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
+            }
+        });
+    }
+
     @CapacitorPlugin(name = "OGNative")
     public static class OGNativePlugin extends Plugin {
 
@@ -1346,7 +1439,18 @@ public class MainActivity extends BridgeActivity {
             JSObject ret = new JSObject();
             ret.put("base", getProxyBase());
             ret.put("exo", true);
+            ret.put("apkInstaller", true);
             call.resolve(ret);
+        }
+
+        @PluginMethod
+        public void installApk(PluginCall call) {
+            String url = call.getString("url", "");
+            MainActivity act = instance;
+            if (act != null && !url.isEmpty()) {
+                act.downloadAndInstallApk(url);
+            }
+            call.resolve();
         }
 
         @PluginMethod
