@@ -1,5 +1,5 @@
 {
-  "ver": "1.6.1",
-  "native": "1.2.0",
-  "note": "OTA IndexedDB depolama, V28 afis duvari performans iyilestirmesi ve zamanlayici temizligi"
+  "ver": "2.0.0",
+  "native": "2.0.0",
+  "note": "Donanimsal Media3 ExoPlayer (donmasiz 4K/HEVC), Guidaplayer tarzi ferah TV arayuzu ve ana ekran Guncel mi? butonu"
 }
