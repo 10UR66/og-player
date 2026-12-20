@@ -57,7 +57,9 @@ function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.h
 function busy(msg) { const b = $('#busy'); if (!msg) { b.hidden = true; return; } $('#busyt').textContent = msg; b.hidden = false; }
 
 /* ============ durum ============ */
-const S = Object.assign({ theme: 'dark', engine: 'auto', xfmt: 'm3u8', aspect: 'fill', buf: 'high', epgAuto: true, proxy: '', fsOpen: true }, LS.get('st', {}));
+const S = Object.assign({ theme: 'dark', engine: 'auto', xfmt: 'm3u8', aspect: 'fill', buf: 'high', epgAuto: true, proxy: '', fsOpen: true, portal: '', skin: '', fx: 'on', ota: 'on' }, LS.get('st', {}));
+const DEFAULT_SKIN = 'v28', FORCE_SKIN = '';
+S.skin = FORCE_SKIN || S.skin || DEFAULT_SKIN;
 if (!S._v12) { S.aspect = 'fill'; S.buf = 'high'; S._v12 = 1; LS.set('st', S); }
 const ASPECT_BTN = { fill: 'Tam', cover: 'Doldur', contain: '16:9' };
 const ASPECT_TR = { fill: 'Tam ekran (ekranı kapla)', cover: 'Doldur (yakınlaştır)', contain: '16:9 (orijinal oran)' };
@@ -68,7 +70,11 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '1.2.0';
+const APP_VER = '1.6.1';
+const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
+// Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
+const DEFAULT_PORTAL = '';
+const portalUrl = () => (S.portal || DEFAULT_PORTAL || '').trim();
 const store = {};        // pid -> {items, shows}
 const epgData = {};      // pid -> {p:{id:[[s,e,t]]}, names:{norm:id}}
 let data = { live: [], movie: [], series: [] };
@@ -167,12 +173,58 @@ function groupSeries(eps, pid) {
   return [...map.values()];
 }
 const normHost = h => { h = h.trim().replace(/\/+$/, ''); if (!/^https?:\/\//i.test(h)) h = 'http://' + h; return h; };
+
+/* ---- portal: kullanıcı adı + şifre ile giriş, sağlayıcı adresi değişince otomatik güncelleme ---- */
+const withTimeout = (pr, ms) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('Zaman aşımı: sunucu yanıt vermedi.')), ms))]);
+async function fetchPortal(url) {
+  const u = url + (url.includes('?') ? '&' : '?') + '_=' + Date.now();
+  const j = JSON.parse(decode(await withTimeout(netGet(u), 15000)));
+  return j;
+}
+function portalHosts(j, user) {
+  let l = (j.accounts && j.accounts[user] && (j.accounts[user].servers || j.accounts[user].server)) || j.servers || j.hosts || j.server || [];
+  if (!Array.isArray(l)) l = [l];
+  return l.map(x => String(x || '').trim()).filter(Boolean);
+}
+async function syncPortal(p) {
+  const x = p.xt, url = x.portal; if (!url) return false;
+  try { const hs = portalHosts(await fetchPortal(url), x.user); if (hs.length) { x.hosts = hs; savePl(); return true; } }
+  catch (e) { console.warn('portal', e); }
+  return false;
+}
+const xtProbe = async (base, user, pass) => JSON.parse(decode(await withTimeout(netGet(`${base}/player_api.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}`), 15000)));
+async function pickHost(p) {
+  const x = p.xt; if (x.portal) await syncPortal(p);
+  const c = [], add = h => { h = (h || '').trim(); if (h && !c.some(y => normHost(y).toLowerCase() === normHost(h).toLowerCase())) c.push(h); };
+  if (x.portal) { (x.hosts || []).forEach(add); add(x.host); } else add(x.host);
+  if (!c.length) throw new Error('Sunucu adresi bulunamadı. Portal adresini kontrol et.');
+  let authErr = null, netErr = null;
+  for (const h of c) {
+    try {
+      const j = await xtProbe(normHost(h), x.user, x.pass);
+      if (j && j.user_info && +j.user_info.auth === 1) return { host: h, info: j };
+      authErr = new Error('Giriş başarısız: kullanıcı adı veya şifre hatalı.');
+    } catch (e) { netErr = e; }
+  }
+  throw authErr || netErr;
+}
+function applyHost(p, host) {
+  const x = p.xt; if (normHost(host) === normHost(x.host || 'x')) return false;
+  if (!x.built && x.host) x.built = normHost(x.host);
+  x.host = host; savePl(); return true;
+}
+function fixHost(it, url) {
+  const p = it.pid && playlists.find(q => q.id === it.pid);
+  if (!p || p.type !== 'xtream' || !p.xt.built || !p.xt.host) return url;
+  const cur = normHost(p.xt.host);
+  return p.xt.built !== cur && url.startsWith(p.xt.built) ? cur + url.slice(p.xt.built.length) : url;
+}
 async function loadXtream(p) {
-  const { host, user, pass } = p.xt; const base = normHost(host);
+  const pk = await pickHost(p); applyHost(p, pk.host);
+  const { user, pass } = p.xt; const base = normHost(p.xt.host);
   const api = a => `${base}/player_api.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}${a ? '&action=' + a : ''}`;
   const J = async a => JSON.parse(decode(await netGet(api(a))));
-  const info = await J('');
-  if (!info.user_info || +info.user_info.auth !== 1) throw new Error('Giriş başarısız: sunucu, kullanıcı adı veya şifre hatalı.');
+  const info = pk.info;
   const L = a => J(a).catch(() => []);
   const [lc, lsx, vc, vsx, sc, ssx] = await Promise.all([L('get_live_categories'), L('get_live_streams'), L('get_vod_categories'), L('get_vod_streams'), L('get_series_categories'), L('get_series')]);
   const cm = arr => { const m = {}; (arr || []).forEach(c => m[c.category_id] = c.category_name); return m; };
@@ -181,7 +233,7 @@ async function loadXtream(p) {
   (lsx || []).forEach(x => items.push({ k: pid + ':l' + x.stream_id, n: x.name, l: x.stream_icon || '', g: lcm[x.category_id] || 'Diğer', t: x.epg_channel_id || '', u: `${base}/live/${eu}/${ep}/${x.stream_id}`, xl: 1, kind: 'live', pid }));
   (vsx || []).forEach(x => items.push({ k: pid + ':v' + x.stream_id, n: x.name, l: x.stream_icon || '', g: vcm[x.category_id] || 'Diğer', u: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}`, kind: 'movie', pid }));
   (ssx || []).forEach(x => shows.push({ kind: 'show', k: pid + ':x' + x.series_id, n: x.name, l: x.cover || '', g: scm[x.category_id] || 'Diğer', pid, x: x.series_id, eps: null }));
-  const ui = info.user_info; return { items, shows, uinfo: { exp: +ui.exp_date || 0, status: ui.status || '', max: ui.max_connections || '', act: ui.active_cons || '' }, epg: `${base}/xmltv.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}` };
+  const ui = info.user_info; return { base, items, shows, uinfo: { exp: +ui.exp_date || 0, status: ui.status || '', max: ui.max_connections || '', act: ui.active_cons || '' }, epg: `${base}/xmltv.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}` };
 }
 async function loadXtreamEps(sh) {
   const p = playlists.find(x => x.id === sh.pid); const { host, user, pass } = p.xt; const base = normHost(host);
@@ -259,7 +311,7 @@ async function refreshPlaylist(p, text) {
   }
   if (!res.items.length && !res.shows.length) throw new Error('Listede içerik bulunamadı. Bağlantı doğru bir M3U listesi mi?');
   store[p.id] = res; await idb.set('pl:' + p.id, { items: res.items, shows: res.shows });
-  p.count = res.items.length + res.shows.length; p.updated = Date.now(); if (res.epg) p.epgAuto = res.epg; if (res.uinfo) p.info = res.uinfo;
+  p.count = res.items.length + res.shows.length; p.updated = Date.now(); if (res.epg) p.epgAuto = res.epg; if (res.uinfo) p.info = res.uinfo; if (res.base && p.xt) p.xt.built = res.base;
   savePl();
 }
 async function addPlaylist(cfg) {
@@ -342,7 +394,7 @@ function layout() {
 }
 function renderNav() {
   const ae = document.activeElement, fk = ae && ae.closest && ae.closest('#rail') ? ae.dataset.tab : null;
-  $('#rail').innerHTML = `<div class="logo">${logoSvg(46)}</div>` + TABS.map(([id, nm, ic]) => `<button class="nb ${tab === id ? 'on' : ''}" data-tab="${id}">${svg(ic)}<span>${nm}</span></button>`).join('') +
+  $('#rail').innerHTML = `<div class="logo">${logoSvg(46)}</div><div class="pills">` + TABS.map(([id, nm, ic]) => `<button class="nb ${tab === id ? 'on' : ''}" data-tab="${id}">${svg(ic)}<span>${nm}</span></button>`).join('') + '</div>' +
     `<div class="sp"></div><button class="nb" data-tab="set">${svg(IC.set)}<span>Ayarlar</span></button>`;
   if (fk) { const b = [...$('#rail').querySelectorAll('[data-tab]')].find(x => x.dataset.tab === fk); b && b.focus({ preventScroll: true }); }
   const t = TABS.find(x => x[0] === tab); $('#title').textContent = t ? t[1] : ({ search: 'Arama', hist: 'Geçmiş' }[tab] || '');
@@ -409,12 +461,12 @@ function setTab(t) {
   if (t === 'set') { openSettings(); return; }
   stopMini();
   tab = t; cat = '*'; sort = 'def'; query = ''; $('#qin').value = ''; li = 0; zone = 'ui'; sideItem = null;
-  const home = t === 'home';
+  const home = t === 'home'; document.body.classList.toggle('onhome', home);
   $('#home').hidden = !home; $('#top').hidden = home; $('#body').hidden = home;
-  applyWide();
+  applyWide(); { const sc = $('#scene'); if (sc) sc.classList.toggle('dim', !home); }
   $('#qin').placeholder = t === 'search' ? 'Kanal, film veya dizi ara…' : 'Ara…';
   renderNav();
-  if (home) { renderHome(); if (kbd) setTimeout(() => { const b = $('.hc.live'); b && b.focus({ preventScroll: true }); }, 30); }
+  if (home) { renderHome(); if (kbd) setTimeout(() => { const b = $('.hc.live,.v8c.movie'); b && b.focus({ preventScroll: true }); }, 30); }
   else {
     buildView();
     if (t === 'search') setTimeout(() => $('#qin').focus(), 60);
@@ -521,7 +573,8 @@ function renderHome() {
   const pl = curPl(), name = pl ? pl.name : 'Tüm listeler';
   const art = (arr, cls) => sample(arr, cls === 'tvs' ? 3 : 2).map((u, i) => `<img class="a${i}" src="${esc(u)}" referrerpolicy="no-referrer" onerror="this.remove()">`).join('');
   const card = (id, ttl, n, unit, ic, arr, cls) => `<button class="hc ${id}" data-tab="${id}"><div class="hart ${cls}">${art(arr, cls)}</div><div class="hic">${svg(ic)}</div><div class="ht">${ttl}</div><div class="hn">${nf(n)} <small>${unit}</small></div></button>`;
-  const ae = document.activeElement, fk = ae && ae.closest && ae.closest('#home') ? (ae.dataset.tab || ae.dataset.q) : null;
+  const ae = document.activeElement, fk = ae && ae.closest && ae.closest('#home') ? (ae.dataset.tab || ae.dataset.q || (ae.dataset.h ? 'h' + ae.dataset.h : null)) : null;
+  if (S.skin !== 'classic') { skinHome(h, name); if (fk) { const b = [...h.querySelectorAll('[data-tab],[data-q],[data-h]')].find(x => (x.dataset.tab || x.dataset.q || (x.dataset.h ? 'h' + x.dataset.h : '')) === fk); b && b.focus({ preventScroll: true }); } tickClock(); return; }
   h.innerHTML = `<div class="hhead"><div class="brand">${logoSvg(54)}<div><div class="bn">OG <b>PLAYER</b></div><button class="bs" data-act="plchoose">${esc(name)} ▾</button></div></div><div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>
   <div class="hcards">${card('live', 'CANLI TV', data.live.length, 'kanal', IC.live, data.live, 'tvs')}${card('movie', 'FİLMLER', data.movie.length, 'film', IC.movie, data.movie, 'pos')}${card('series', 'DİZİLER', data.series.length, 'dizi', IC.series, data.series, 'pos')}</div>
   <div class="hquick">${[['search', 'Ara', IC.search], ['fav', 'Favoriler', IC.fav], ['hist', 'Geçmiş', IC.hist], ['upd', 'Güncelle', IC.dl], ['set', 'Ayarlar', IC.set], ['lists', 'Listeler', IC.list]].map(([q, n, ic]) => `<button class="hq" data-q="${q}">${svg(ic)}<span>${n}</span></button>`).join('')}</div>
@@ -535,7 +588,9 @@ function tickClock() {
   $('#hdate').textContent = d.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
 }
 function homeClick(e) {
-  const t = e.target.closest('[data-tab],[data-q],[data-act]'); if (!t) return;
+  const t = e.target.closest('[data-tab],[data-q],[data-act],[data-h],[data-hfav]'); if (!t) return;
+  if (t.dataset.h != null) { const [x, q] = hItems[+t.dataset.h] || []; if (!x) return; if (x.kind === 'show') return openShow(x); const queue = q || [x]; return openPlayer(x, queue, Math.max(0, queue.indexOf(x))); }
+  if (t.dataset.hfav != null) { const [x] = hItems[+t.dataset.hfav] || []; if (x) { toggleFav(x); renderHome(); } return; }
   if (t.dataset.tab) return setTab(t.dataset.tab);
   if (t.dataset.act === 'plchoose') return openPlChooser();
   const q = t.dataset.q;
@@ -558,9 +613,9 @@ async function updateAll() {
 }
 async function refreshXtInfo(p) {
   try {
-    const { host, user, pass } = p.xt, base = normHost(host);
-    const j = JSON.parse(decode(await netGet(`${base}/player_api.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}`)));
-    if (j.user_info) { const ui = j.user_info; p.info = { exp: +ui.exp_date || 0, status: ui.status || '', max: ui.max_connections || '', act: ui.active_cons || '' }; savePl(); renderHome(); }
+    const pk = await pickHost(p), changed = applyHost(p, pk.host), ui = pk.info.user_info;
+    p.info = { exp: +ui.exp_date || 0, status: ui.status || '', max: ui.max_connections || '', act: ui.active_cons || '' }; savePl(); renderHome();
+    if (changed) { toast('Sunucu adresi otomatik güncellendi', 4000); await refreshPlaylist(p); rebuild(); loadEpg(p, true); }
   } catch { }
 }
 
@@ -609,6 +664,8 @@ function openSettings() {
   openModal(`<h2>Ayarlar<button class="ib" data-act="close">${svg(IC.close)}</button></h2>
   <button class="btn sec" data-act="lists" style="width:100%">Listelerimi yönet (${playlists.length})</button>
   <h3>Görünüm ve oynatıcı</h3>
+  <div class="fld"><label>Tasarım</label>${sel('s_skin', S.skin, [['v28', 'V28 · Sinema sahnesi (önerilen)'], ['classic', 'Klasik'], ['v13', 'V13 · Gün batımı sineması'], ['v15', 'V15 · Neon gece']])}</div>
+  <div class="fld"><label>Animasyonlar</label>${sel('s_fx', S.fx, [['on', 'Açık'], ['off', 'Kapalı (zayıf cihazlar için)']])}</div>
   <div class="fld"><label>Tema</label>${sel('s_theme', S.theme, [['dark', 'Koyu'], ['light', 'Açık'], ['auto', 'Sistemi izle']])}</div>
   <div class="fld"><label>Oynatıcı motoru</label>${sel('s_engine', S.engine, [['auto', 'Otomatik (önerilen)'], ['hls', 'hls.js (kalite/ses seçimi)'], ['native', 'Yerel oynatıcı'], ['mpegts', 'MPEG-TS (.ts yayınlar)']])}</div>
   <div class="fld"><label>Tampon süresi (donma önleyici)</label>${sel('s_buf', S.buf, [['high', 'Yüksek — Donma önleyici (önerilen)'], ['norm', 'Normal'], ['low', 'Düşük gecikme']])}</div>
@@ -616,7 +673,11 @@ function openSettings() {
   <div class="fld"><label>Varsayılan görüntü oranı</label>${sel('s_aspect', S.aspect, [['fill', 'Tam ekran (ekranı kapla)'], ['cover', 'Doldur (orantılı kırp)'], ['contain', '16:9 (sığdır)']])}</div>
   <div class="fld"><label>Oynatıcıyı tam ekran aç</label>${sel('s_fs', S.fsOpen ? '1' : '0', [['1', 'Evet'], ['0', 'Hayır']])}</div>
   <div class="fld"><label>Program rehberini otomatik güncelle</label>${sel('s_epg', S.epgAuto ? '1' : '0', [['1', 'Evet'], ['0', 'Hayır']])}</div>
+  <div class="fld"><label>Portal adresi (sunucu adresini otomatik güncellemek için)</label><input id="s_portal" value="${esc(S.portal)}" placeholder="https://…/portal.json"></div>
   <div class="fld"><label>CORS vekili (yalnızca tarayıcıda, isteğe bağlı)</label><input id="s_proxy" value="${esc(S.proxy)}" placeholder="https://vekil.ornek.com/?url="></div>
+  <h3>Uygulama güncellemesi</h3>
+  <div class="fld"><label>Sürüm: v${APP_VER}${NATIVE_VER !== APP_VER ? ' (kabuk v' + NATIVE_VER + ')' : ''}</label>${sel('s_ota', S.ota, [['on', 'Yeni sürümü otomatik denetle'], ['off', 'Otomatik denetleme kapalı']])}</div>
+  <button class="btn sec" data-act="otachk" style="width:100%">Güncellemeleri şimdi denetle</button>
   <h3>Veri</h3>
   <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" data-act="clrprog">İzleme geçmişini temizle</button><button class="btn sec" data-act="epgnow">Rehberi şimdi güncelle</button></div>
   <p class="sub" style="white-space:normal;margin-top:18px">OG Player bir oynatıcıdır; içerik sağlamaz. Yalnızca izleme hakkına sahip olduğun listeleri ekle.</p>`);
@@ -624,21 +685,31 @@ function openSettings() {
     const t = ev.target.closest('button'); if (!t) return; const a = t.dataset.act;
     if (a === 'close') closeModal();
     else if (a === 'lists') openLists();
+    else if (a === 'otachk') otaCheck(true);
     else if (a === 'clrprog') { if (confirm('İzleme geçmişi silinsin mi?')) { prog = {}; LS.set('pg', prog); if (tab !== 'home') buildView(); toast('Temizlendi'); } }
     else if (a === 'epgnow') { busy('Rehber güncelleniyor…'); Promise.all(playlists.map(p => loadEpg(p, true))).then(() => toast('Rehber güncellendi')).finally(() => busy(false)); }
   };
   $('#sheet').onchange = ev => {
     const id = ev.target.id; if (!id || !id.startsWith('s_')) return;
     S.theme = $('#s_theme').value; S.engine = $('#s_engine').value; S.buf = $('#s_buf').value; S.xfmt = $('#s_xfmt').value; S.aspect = $('#s_aspect').value;
-    S.fsOpen = $('#s_fs').value === '1'; S.epgAuto = $('#s_epg').value === '1'; S.proxy = $('#s_proxy').value.trim(); saveSt(); applyTheme();
+    S.ota = $('#s_ota').value; S.skin = $('#s_skin').value; S.fx = $('#s_fx').value; S.fsOpen = $('#s_fs').value === '1'; S.epgAuto = $('#s_epg').value === '1'; S.proxy = $('#s_proxy').value.trim(); const np = $('#s_portal').value.trim(); if (np !== S.portal) { S.portal = np; if (np) { playlists.forEach(p => { if (p.type === 'xtream' && !p.xt.portal) p.xt.portal = np; }); savePl(); playlists.forEach(p => { if (p.type === 'xtream') refreshXtInfo(p); }); } } saveSt(); applyTheme(); document.documentElement.dataset.fx = S.fx; if (S.skin !== document.documentElement.dataset.skin) { applySkin(); renderNav(); if (tab === 'home') renderHome(); }
   };
 }
 
 /* ---- giriş / liste ekleme ekranı ---- */
-let lmode = 'xt', lfile = null;
+let lmode = 'ac', lfile = null;
+const LMODES = [['ac', 'Hesap'], ['xt', 'Xtream'], ['url', 'M3U'], ['file', 'Dosya']];
 const fl = (id, ic, ph, type = 'text') => `<label class="fl">${svg(ic)}<input id="${id}" type="${type}" placeholder="${ph}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
 function loginFields() {
   let h = fl('l_name', IC.label, 'Liste adı');
+  if (lmode === 'ac') {
+    const hasP = !!portalUrl();
+    h += fl('l_user', IC.person, 'Kullanıcı adı') + `<label class="fl">${svg(IC.lock)}<input id="l_pass" type="password" placeholder="Şifre" autocomplete="off"><button type="button" class="eye" data-w="eye">${svg(IC.eye)}</button></label>`;
+    const pf = `<label class="fl">${svg(IC.link)}<input id="l_portal" type="url" placeholder="Portal adresi  (https://…/portal.json)" value="${esc(portalUrl())}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
+    if (!hasP) h += pf;
+    h += `<details class="adv"><summary>Gelişmiş</summary>${hasP ? pf : ''}${fl('l_host', IC.dns, 'Yedek sunucu adresi — isteğe bağlı', 'url')}${fl('l_epg', IC.list, 'Program rehberi (XMLTV) adresi — isteğe bağlı', 'url')}</details>`;
+    return h;
+  }
   if (lmode === 'xt') h += fl('l_user', IC.person, 'Kullanıcı adı') + `<label class="fl">${svg(IC.lock)}<input id="l_pass" type="password" placeholder="Şifre" autocomplete="off"><button type="button" class="eye" data-w="eye">${svg(IC.eye)}</button></label>` + fl('l_host', IC.dns, 'Sunucu adresi  (http://adres.com:8080)', 'url');
   else if (lmode === 'url') h += fl('l_url', IC.link, 'M3U bağlantısı  (http://…/liste.m3u)', 'url');
   else h += `<label class="fl file">${svg(IC.file)}<span id="l_fn">${lfile ? esc(lfile.name) : 'M3U dosyası seç…'}</span><input id="l_f" type="file" accept=".m3u,.m3u8,.txt" hidden></label>`;
@@ -646,11 +717,11 @@ function loginFields() {
   return h;
 }
 function showLogin(canClose) {
-  lmode = 'xt'; lfile = null; const w = $('#welcome'); w.hidden = false;
+  lmode = 'ac'; lfile = null; const w = $('#welcome'); w.hidden = false;
   w.innerHTML = `<div class="wwrap"><div class="wbrand">${logoSvg(112)}<div class="wname">OG <b>PLAYER</b></div><div class="wsub">Size ait TV oynatıcısı</div></div>
   <div class="wcard">${canClose ? `<button class="ib wclose" data-w="close">${svg(IC.close)}</button>` : ''}
-  <h2>${canClose ? 'Yeni liste ekle' : 'Hesabınıza giriş yapın'}</h2><p>${canClose ? 'Eklemek istediğin liste türünü seç.' : 'Size verilen bilgilerle giriş yapın veya bir M3U listesi ekleyin.'}</p>
-  <div class="seg" id="lseg"><button data-w="m:xt" class="on">Xtream</button><button data-w="m:url">M3U</button><button data-w="m:file">Dosya</button></div>
+  <h2>${canClose ? 'Yeni liste ekle' : 'Hesabınıza giriş yapın'}</h2><p>${canClose ? 'Eklemek istediğin liste türünü seç.' : 'Kullanıcı adı ve şifrenizle girin; sunucu adresi değişse bile uygulama kendini günceller.'}</p>
+  <div class="seg" id="lseg">${LMODES.map(([k, n]) => `<button data-w="m:${k}" class="${k === lmode ? 'on' : ''}">${n}</button>`).join('')}</div>
   <div id="lfields">${loginFields()}</div>
   <button class="btn wbtn" id="l_go" data-w="go" disabled>Giriş yap</button>
   ${canClose ? '' : '<button class="lnk" data-w="demo">Demo listeyi dene</button>'}</div></div>`;
@@ -659,13 +730,18 @@ function hideLogin() { const w = $('#welcome'); w.hidden = true; w.innerHTML = '
 const lv = id => ($('#' + id) ? $('#' + id).value : '').trim();
 function loginValid() {
   let ok;
-  if (lmode === 'xt') ok = lv('l_user') && $('#l_pass').value && lv('l_host');
+  if (lmode === 'ac') ok = lv('l_user') && $('#l_pass').value && (/^https?:\/\//i.test(lv('l_portal') || portalUrl()) || lv('l_host'));
+  else if (lmode === 'xt') ok = lv('l_user') && $('#l_pass').value && lv('l_host');
   else if (lmode === 'url') ok = /^https?:\/\//i.test(lv('l_url'));
   else ok = !!lfile;
   $('#l_go').disabled = !ok;
 }
 async function loginGo() {
   const name = lv('l_name'), epg = lv('l_epg');
+  if (lmode === 'ac') {
+    const portal = (lv('l_portal') || portalUrl()); if (portal && portal !== S.portal) { S.portal = portal; saveSt(); }
+    return addPlaylist({ type: 'xtream', name: name || 'Hesabım', xt: { host: lv('l_host'), user: lv('l_user'), pass: $('#l_pass').value, portal }, epg });
+  }
   if (lmode === 'xt') return addPlaylist({ type: 'xtream', name: name || 'Xtream', xt: { host: lv('l_host'), user: lv('l_user'), pass: $('#l_pass').value }, epg });
   if (lmode === 'url') return addPlaylist({ type: 'm3u', name: name || 'M3U Listesi', url: lv('l_url'), epg });
   addPlaylist({ type: 'm3u', name: name || lfile.name.replace(/\.\w+$/, ''), text: await lfile.text(), epg });
@@ -700,7 +776,7 @@ https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlaze
 /* ============ oynatıcı ============ */
 const V = $('#vid');
 const P = { mini: false, returnMini: false, fs: false, dw: 0, item: null, queue: [], qi: 0, hls: null, mp: null, order: [], ei: 0, live: false, playing: false, wd: 0, idle: 0, sleep: 0, sleepT: 0, lastSave: 0, wl: null, netRetry: 0, mediaRetry: 0, retryT: 0, started: false };
-const urlOf = it => it.xl ? it.u + '.' + S.xfmt : it.u;
+const urlOf = it => fixHost(it, it.xl ? it.u + '.' + S.xfmt : it.u);
 const extOf = u => { const m = /\.(m3u8|ts|mp4|mkv|avi|mov|webm|m4v|flv)(?:\?|#|$)/i.exec(u.split('?')[0] + (u.includes('?') ? '?' : '')); return m ? m[1].toLowerCase() : ''; };
 const hasNativeFs = () => !!(window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.OGNative);
 function openPlayer(item, queue, qi) {
@@ -725,11 +801,11 @@ function exitFs() {
 async function acquireWake() { try { const K = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.KeepAwake; if (K) K.keepAwake(); else if ('wakeLock' in navigator) P.wl = await navigator.wakeLock.request('screen'); } catch { } }
 function loadItem(item) {
   stopEngine(); saveProgress(true);
-  P.item = item; P.live = item.kind === 'live'; P.playing = false; P.started = false; P.netRetry = 0; P.mediaRetry = 0;
+  P.item = item; P.live = item.kind === 'live'; P.playing = false; P.started = false; P.netRetry = 0; P.mediaRetry = 0; P.mpRetry = 0; P.healed = false;
   $('#ptitle').textContent = item.n; hideErr(); buf(true);
   $('#pseekrow').hidden = P.live; $('#plive').hidden = !P.live; $('#pm10').style.visibility = $('#pp10').style.visibility = P.live ? 'hidden' : '';
   const multi = P.queue.length > 1; $('#pprev').style.visibility = $('#pnext').style.visibility = multi ? '' : 'hidden';
-  updSub(); setMediaSession();
+  updSub(); setMediaSession(); recUi();
   const url = urlOf(item), ext = extOf(url), pref = S.engine;
   const isAndroid = /android/i.test(navigator.userAgent);
   const nat = !isAndroid && !!V.canPlayType('application/vnd.apple.mpegurl') && /^((?!chrome|android|electron).)*safari/i.test(navigator.userAgent);
@@ -742,19 +818,32 @@ function loadItem(item) {
   else if (ext) order = ['native', 'hls', 'mpegts'];
   else order = nat ? ['native', 'hls', 'mpegts'] : ['hls', 'mpegts', 'native'];
   P.order = order; P.ei = -1; failover();
+  if (item.pid) { clearTimeout(P.healT); P.healT = setTimeout(() => { if (P.item === item && !P.playing && !P.healed) tryHeal(null, true); }, 6000); }
 }
 function stopEngine() {
-  clearTimeout(P.wd); clearTimeout(P.retryT);
+  clearTimeout(P.wd); clearTimeout(P.retryT); clearTimeout(P.healT);
   if (P.hls) { try { P.hls.destroy(); } catch { } P.hls = null; }
   if (P.mp) { try { P.mp.pause(); P.mp.unload(); P.mp.detachMediaElement(); P.mp.destroy(); } catch { } P.mp = null; }
   try { V.pause(); V.removeAttribute('src'); V.load(); } catch { }
+}
+function tryHeal(reason, soft) {
+  const it = P.item, p = it && playlists.find(q => q.id === it.pid);
+  if (!p || p.type !== 'xtream' || P.healed) return false;
+  P.healed = true; if (!soft) buf(true);
+  const fail = () => { if (soft) return; if (P.item === it) { buf(false); showErr(reason || 'Yayın açılamadı. Bağlantı kapalı olabilir ya da biçim desteklenmiyor.'); } };
+  pickHost(p).then(pk => {
+    if (P.item !== it) return;
+    if (applyHost(p, pk.host)) { toast('Sunucu adresi güncellendi', 3000); refreshPlaylist(p).then(() => { rebuild(); loadEpg(p, true); }).catch(() => { }); loadItem(it); }
+    else fail();
+  }).catch(fail);
+  return true;
 }
 function failover(reason) {
   clearTimeout(P.wd); clearTimeout(P.retryT);
   if (P.hls) { try { P.hls.destroy(); } catch { } P.hls = null; }
   if (P.mp) { try { P.mp.pause(); P.mp.unload(); P.mp.detachMediaElement(); P.mp.destroy(); } catch { } P.mp = null; }
   P.ei++;
-  if (P.ei >= P.order.length) { buf(false); return showErr(reason || 'Yayın açılamadı. Bağlantı kapalı olabilir ya da biçim desteklenmiyor.'); }
+  if (P.ei >= P.order.length) { buf(false); if (tryHeal(reason)) return; return showErr(reason || 'Yayın açılamadı. Bağlantı kapalı olabilir ya da biçim desteklenmiyor.'); }
   const eng = P.order[P.ei], rawUrl = urlOf(P.item); P.engine = eng;
   const streamUrl = (eng !== 'native' && nativeProxy && /^https?:\/\//i.test(rawUrl)) ? (nativeProxy + encodeURIComponent(rawUrl)) : rawUrl;
   P.wd = setTimeout(() => { if (!P.playing) failover('Yayın zamanında başlamadı'); }, 25000);
@@ -775,10 +864,11 @@ function failover(reason) {
         maxMaxBufferLength: bf.maxMax,
         liveSyncDurationCount: bf.sync,
         liveMaxLatencyDurationCount: bf.maxLat,
-        maxBufferHole: 0.8,
+        maxBufferHole: 1.5,
+        fragLoadingMaxRetryTimeout: 8000,
+        nudgeMaxRetry: 20,
         highBufferWatchdogPeriod: 3,
         nudgeOffset: 0.2,
-        nudgeMaxRetry: 10,
         manifestLoadingTimeOut: 15000,
         manifestLoadingMaxRetry: 5,
         manifestLoadingRetryDelay: 800,
@@ -820,11 +910,28 @@ function failover(reason) {
           fixAudioTimestampGap: true
         }
       );
-      mp.on(mpegts.Events.ERROR, () => failover());
+      mp.on(mpegts.Events.ERROR, () => { if (P.mpRetry++ < 6 && P.live) { clearTimeout(P.retryT); P.retryT = setTimeout(() => { if (P.mp === mp) { P.ei = Math.max(-1, P.ei - 1); failover(); } }, 1200); } else failover(); });
       mp.attachMediaElement(V); mp.load(); const pp = mp.play(); if (pp && pp.catch) pp.catch(() => { });
     }
   } catch (e) { failover(String(e.message || e)); }
 }
+/* Donma bekçisi: canlı yayında görüntü ilerlemezse önce yumuşak, sonra tam yeniden bağlanır */
+let stLast = -1, stSec = 0, stRestarts = 0, stItem = null;
+setInterval(() => {
+  const pl = $('#player'); if (!P.item || !P.live || pl.hidden || V.paused || V.ended || !P.started) { stSec = 0; return; }
+  if (stItem !== P.item) { stItem = P.item; stRestarts = 0; stSec = 0; stLast = -1; }
+  const t = V.currentTime;
+  if (Math.abs(t - stLast) > 0.05) { stLast = t; stSec = 0; stRestarts = Math.max(0, stRestarts - 0.02); return; }
+  stSec++;
+  if (stSec === 5) { buf(true); try { if (P.hls) { P.hls.startLoad(); } else if (P.mp) { /* akış yeniden bağlanır */ } } catch { } }
+  if (stSec === 9 && P.hls) { try { P.hls.recoverMediaError(); } catch { } }
+  if (stSec >= 14) {
+    stSec = 0;
+    if (stRestarts++ < 6) { P.netRetry = 0; P.mediaRetry = 0; P.ei = Math.max(-1, P.ei - 1); failover(); }
+    else { stRestarts = 0; failover(); }
+  }
+}, 1000);
+V.addEventListener('playing', () => { stSec = 0; buf(false); });
 function resume() {
   if (P.live) return; const pr = prog[P.item.k];
   if (pr && pr.d && pr.t > 10 && pr.t / pr.d < 0.95) { const go = () => { try { V.currentTime = pr.t; } catch { } }; V.readyState >= 1 ? go() : V.addEventListener('loadedmetadata', go, { once: true }); }
@@ -903,6 +1010,7 @@ $('#pback').onclick = closePlayer;
 $('#pfs').onclick = () => { if (hasNativeFs()) { P.fs ? exitFs() : enterFs(); return; } document.fullscreenElement ? exitFs() : enterFs(); };
 $('#ppip').onclick = async () => { try { document.pictureInPictureElement ? await document.exitPictureInPicture() : await V.requestPictureInPicture(); } catch { toast('Küçük pencere bu cihazda desteklenmiyor'); } };
 $('#paspect').onclick = () => { const o = ['fill', 'cover', 'contain']; S.aspect = o[(o.indexOf(S.aspect) + 1) % 3]; V.style.objectFit = S.aspect; $('#paspect').textContent = ASPECT_BTN[S.aspect]; saveSt(); toast(ASPECT_TR[S.aspect], 1400); };
+$('#prec').onclick = () => { if (REC) { window.ogRec.stop(REC.id); return; } openPMenu('rec'); };
 $('#psleep').onclick = () => openPMenu('sleep'); $('#pgear').onclick = () => openPMenu();
 let lastTap = 0;
 $('#player').addEventListener('click', e => {
@@ -921,10 +1029,28 @@ $('#player').addEventListener('click', e => {
 });
 $('#player').addEventListener('pointermove', e => { if (e.pointerType === 'mouse') showUi(); });
 $('#perr').addEventListener('click', e => { const b = e.target.closest('[data-pe]'); if (!b) return; if (b.dataset.pe === 'retry') loadItem(P.item); else openPMenu(); });
+document.addEventListener('focusin', e => { const w = e.target && e.target.closest && e.target.closest('#welcome'); if (w) try { e.target.scrollIntoView({ block: 'nearest' }); } catch { } });
+/* ============ kayıt (yalnızca Windows uygulaması) ============ */
+let REC = null;
+function recUi() { const b = $('#prec'); if (!b) return; b.hidden = !(window.ogRec && P.item && P.live) && !REC; b.classList.toggle('on', !!REC); b.title = REC ? 'Kaydı durdur' : 'Kaydet'; }
+async function startRec(v) {
+  const it = P.item; if (!it || REC) return;
+  let ms; if (v === 'ep') { const nn = nowNext(it); ms = nn ? nn.cur[1] - Date.now() + 5 * 60000 : 3600000; } else ms = +v * 60000;
+  const url = fixHost(it, it.xl ? it.u + '.ts' : it.u);
+  const r = await window.ogRec.start({ url, name: it.n, ms });
+  if (!r || !r.ok) { toast('Kayıt başlamadı: ' + ((r && r.err) || '')); return; }
+  REC = { id: r.id, name: it.n }; recUi(); toast('Kayıt başladı · ' + Math.round(r.ms / 60000) + ' dk');
+}
+if (window.ogRec) window.ogRec.onEnd(d => { REC = null; recUi(); const mb = Math.round((d.bytes || 0) / 1048576); toast((d.why === 'time' ? 'Kayıt bitti' : 'Kayıt durduruldu') + ' · ' + mb + ' MB', 6000); });
 function openPMenu(only) {
   const m = $('#pmenu'); let h = '';
   const ch = (g, id, name, on) => `<button class="chip ${on ? 'on' : ''}" data-g="${g}" data-v="${id}">${esc(name)}</button>`;
-  if (!only) {
+  if (only === 'rec') {
+    const nn = nowNext(P.item); const ops = [];
+    if (nn) ops.push(['ep', 'Program bitene kadar · ' + hm(nn.cur[1]) + ' · ' + String(nn.cur[2] || '').slice(0, 28)]);
+    [[30, '30 dk'], [60, '1 saat'], [120, '2 saat'], [180, '3 saat'], [240, '4 saat']].forEach(([m, n]) => ops.push([m, n]));
+    h += `<h4>Kaydet — ne kadar sürsün?</h4><div class="chips">${ops.map(([v, n]) => ch('rc', v, n, false)).join('')}</div><h4>Kayıtlar</h4><div class="chips">${ch('rc', 'open', 'Kayıt klasörünü aç', false)}</div>`;
+  } else if (!only) {
     if (P.hls && P.hls.levels.length > 1) h += `<h4>Kalite</h4><div class="chips">${ch('q', -1, 'Otomatik', P.hls.autoLevelEnabled)}${P.hls.levels.map((l, i) => ({ l, i })).sort((a, b) => b.l.height - a.l.height).map(({ l, i }) => ch('q', i, (l.height ? l.height + 'p' : Math.round(l.bitrate / 1000) + ' kb'), !P.hls.autoLevelEnabled && P.hls.currentLevel === i)).join('')}</div>`;
     if (P.hls && P.hls.audioTracks.length > 1) h += `<h4>Ses</h4><div class="chips">${P.hls.audioTracks.map((t, i) => ch('a', i, t.name || t.lang || 'Ses ' + (i + 1), P.hls.audioTrack === i)).join('')}</div>`;
     const subs = P.hls ? P.hls.subtitleTracks : [...V.textTracks].filter(t => t.kind === 'subtitles' || t.kind === 'captions');
@@ -935,7 +1061,7 @@ function openPMenu(only) {
     if (P.item && P.item.xl) h += `<h4>Xtream Yayın Biçimi</h4><div class="chips">${[['m3u8', 'HLS (.m3u8)'], ['ts', 'MPEG-TS (.ts)']].map(([k, n]) => ch('xf', k, n, S.xfmt === k)).join('')}</div>`;
     h += `<h4>Motor</h4><div class="chips">${[['auto', 'Otomatik'], ['hls', 'hls.js'], ['native', 'Yerel'], ['mpegts', 'MPEG-TS']].map(([k, n]) => ch('e', k, n, S.engine === k)).join('')}</div>`;
   }
-  h += `<h4>Uyku zamanlayıcı ${P.sleep ? '· ' + hm(P.sleep) + ' ’te kapanır' : ''}</h4><div class="chips">${[[0, 'Kapalı'], [15, '15 dk'], [30, '30 dk'], [45, '45 dk'], [60, '1 sa'], [90, '1,5 sa'], [120, '2 sa']].map(([k, n]) => ch('z', k, n, (k === 0 && !P.sleep))).join('')}</div>`;
+  if (only !== 'rec') h += `<h4>Uyku zamanlayıcı ${P.sleep ? '· ' + hm(P.sleep) + ' ’te kapanır' : ''}</h4><div class="chips">${[[0, 'Kapalı'], [15, '15 dk'], [30, '30 dk'], [45, '45 dk'], [60, '1 sa'], [90, '1,5 sa'], [120, '2 sa']].map(([k, n]) => ch('z', k, n, (k === 0 && !P.sleep))).join('')}</div>`;
   const ae = document.activeElement, fk = ae && ae.closest && ae.closest('#pmenu') ? ae.dataset.g + '|' + ae.dataset.v : null;
   m.innerHTML = h; m.hidden = false; clearTimeout(P.idle);
   const cs = [...m.querySelectorAll('.chip')]; const tgt = (fk && cs.find(c => c.dataset.g + '|' + c.dataset.v === fk)) || (kbd && (m.querySelector('.chip.on') || cs[0]));
@@ -943,6 +1069,7 @@ function openPMenu(only) {
 }
 $('#pmenu').addEventListener('click', e => {
   const b = e.target.closest('[data-g]'); if (!b) return; const g = b.dataset.g, v = b.dataset.v;
+  if (g === 'rc') { $('#pmenu').hidden = true; if (v === 'open') window.ogRec.open(); else startRec(v); return; }
   if (g === 'q') P.hls.currentLevel = +v;
   else if (g === 'a') P.hls.audioTrack = +v;
   else if (g === 's') { if (P.hls) { P.hls.subtitleDisplay = +v >= 0; P.hls.subtitleTrack = +v; } else { const subs = [...V.textTracks].filter(t => t.kind === 'subtitles' || t.kind === 'captions'); subs.forEach((t, i) => t.mode = i === +v ? 'showing' : 'disabled'); } }
@@ -1012,7 +1139,7 @@ function mainKey(e) {
   if (k === 'Escape' || k === 'BrowserBack' || (k === 'Backspace' && !typing)) { if (handleBack()) e.preventDefault(); return; }
   if (tab === 'home') {
     if (ARROWS.includes(k)) {
-      if (!el || el === document.body) { const b = $('.hc.live'); if (b) { e.preventDefault(); b.focus(); } return; }
+      if (!el || el === document.body) { const b = $('.hc.live,.v8c.movie'); if (b) { e.preventDefault(); b.focus(); } return; }
       navKey(e, [$('#home'), $('#rail')]);
     }
     return;
@@ -1085,8 +1212,160 @@ $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeM
 $('#qi').setAttribute('d', IC.search);
 setInterval(() => { tickClock(); if ($('#player').hidden && tab === 'live' && epgData && Object.keys(epgData).length) paint(true); else if (!$('#player').hidden && P.item) updSub(); }, 60000);
 
+
+/* ============ görünüm: klasik / V13 / V15 ============ */
+const rnd = (() => { let q = 15; return () => (q = (q * 16807) % 2147483647) / 2147483647; })();
+function sceneHtml(kind) {
+  if (kind === 'v28') return `<div style="position:absolute;inset:0;background:radial-gradient(1000px 700px at 50% 0%,rgba(139,92,255,.45),transparent 70%),radial-gradient(800px 600px at 8% 55%,rgba(44,107,255,.30),transparent 70%),radial-gradient(800px 600px at 92% 55%,rgba(20,200,200,.26),transparent 70%),#05060D"></div>`;
+  if (kind === 'v13') return `<div style="position:absolute;inset:0;background:linear-gradient(180deg,#0B1B33 0%,#1F3F63 30%,#D9703A 62%,#F7B25B 72%,#2A1A22 73%,#0A0C12 100%)"></div>
+<div style="position:absolute;left:1180px;top:290px;width:520px;height:520px;border-radius:50%;background:radial-gradient(circle,#FFF3D0 0,#FFC46B 18%,rgba(255,150,70,.55) 36%,rgba(255,120,60,0) 68%)"></div>
+<div style="position:absolute;left:1370px;top:480px;width:140px;height:140px;border-radius:50%;background:#FFF6DC;box-shadow:0 0 120px 50px rgba(255,190,100,.8)"></div>
+<div style="position:absolute;left:0;right:0;bottom:290px;height:330px;background:#1A2740;clip-path:polygon(0 70%,8% 40%,15% 55%,24% 20%,33% 50%,42% 30%,51% 62%,60% 38%,70% 58%,80% 28%,90% 50%,100% 36%,100% 100%,0 100%);opacity:.9"></div>
+<div style="position:absolute;left:0;right:0;bottom:250px;height:300px;background:#141C30;clip-path:polygon(0 60%,10% 30%,19% 52%,30% 16%,40% 46%,52% 26%,62% 58%,73% 22%,84% 48%,93% 30%,100% 52%,100% 100%,0 100%)"></div>
+<div style="position:absolute;left:0;right:0;bottom:200px;height:200px;background:linear-gradient(180deg,rgba(255,170,110,0),rgba(255,170,110,.35) 60%,rgba(255,170,110,0))"></div>
+<div style="position:absolute;left:0;right:0;bottom:120px;height:260px;background:#0C111D;clip-path:polygon(0 55%,12% 35%,24% 58%,36% 28%,47% 55%,58% 34%,70% 60%,81% 30%,92% 52%,100% 40%,100% 100%,0 100%)"></div>
+<div style="position:absolute;left:1352px;top:632px;width:34px;height:110px;background:#05070C;border-radius:16px 16px 4px 4px"></div><div style="position:absolute;left:1357px;top:604px;width:24px;height:24px;border-radius:50%;background:#05070C"></div>`;
+  const bld = (x, w, h) => { const col = ['rgba(90,240,255,.95)', 'rgba(255,205,120,.95)', 'rgba(255,110,190,.95)'][Math.floor(rnd() * 3)], sx = [18, 22, 26][Math.floor(rnd() * 3)], sy = [26, 30, 34][Math.floor(rnd() * 3)];
+    return `<div style="position:absolute;left:${x}px;bottom:150px;width:${w}px;height:${h}px;background-color:#0A0618;background-image:radial-gradient(circle,${col} 2px,transparent 3px),linear-gradient(180deg,rgba(255,80,160,.2),rgba(0,0,0,0) 40%);background-size:${sx}px ${sy}px,100% 100%;background-position:6px 8px,0 0;box-shadow:inset 0 3px 0 rgba(120,200,255,.4)"></div>`; };
+  let far = '', near = '', x = -30;
+  while (x < 1940) { const w = 90 + Math.floor(rnd() * 110), h = 80 + Math.floor(rnd() * 220); far += `<div style="position:absolute;left:${x}px;bottom:150px;width:${w}px;height:${h}px;background:#1B0B3A;opacity:.85"></div>`; x += w - Math.floor(rnd() * 20); }
+  x = -20; while (x < 1940) { const w = 70 + Math.floor(rnd() * 100), h = 110 + Math.floor(rnd() * 290); near += bld(x, w, h); x += w + Math.floor(rnd() * 18) - 10; }
+  const city = far + near;
+  return `<div style="position:absolute;inset:0;background:linear-gradient(180deg,#07031A 0%,#240A4D 34%,#8F1D7A 60%,#FF5E7E 75%,#FFB36B 85%,#0B0614 85.5%)"></div>
+<div style="position:absolute;left:1180px;top:70px;width:560px;height:560px;border-radius:50%;background:radial-gradient(circle,rgba(255,110,180,.4),rgba(255,110,180,0) 65%)"></div>
+<div style="position:absolute;left:1240px;top:130px;width:440px;height:440px;border-radius:50%;background:linear-gradient(180deg,#FFE27A 0,#FF6FA8 55%,#B13CFF 100%);-webkit-mask-image:repeating-linear-gradient(180deg,#000 0 30px,transparent 30px 38px);mask-image:repeating-linear-gradient(180deg,#000 0 30px,transparent 30px 38px);filter:drop-shadow(0 0 80px rgba(255,90,170,.7))"></div>
+<div style="position:absolute;left:0;right:0;top:560px;height:380px;background:linear-gradient(180deg,rgba(255,94,126,0),rgba(255,94,126,.28) 70%,rgba(255,180,110,.2))"></div>${city}
+<div style="position:absolute;left:980px;top:262px;font-size:46px;font-weight:800;letter-spacing:.12em;color:#5AF0FF;text-shadow:0 0 12px #5AF0FF,0 0 40px #00B8D9;transform:rotate(-4deg)">OG</div>
+<div style="position:absolute;left:0;right:0;top:930px;bottom:0;background:linear-gradient(180deg,#16082F,#06030F)"></div>
+<div style="position:absolute;left:0;right:0;top:930px;height:150px;overflow:hidden;opacity:.3;filter:blur(2px);-webkit-mask-image:linear-gradient(180deg,#000,transparent);mask-image:linear-gradient(180deg,#000,transparent)"><div style="position:absolute;left:0;top:-930px;width:1920px;height:1080px;transform:scaleY(-1);transform-origin:0 930px">${city}</div></div>
+<div style="position:absolute;left:0;right:0;top:934px;height:3px;background:linear-gradient(90deg,rgba(0,0,0,0),#5AF0FF,#FF3EA5,rgba(0,0,0,0));box-shadow:0 0 30px 6px rgba(255,62,165,.6)"></div>
+<div style="position:absolute;inset:0;background:repeating-linear-gradient(105deg,rgba(255,255,255,.06) 0 1px,transparent 1px 16px);opacity:.5"></div>`;
+}
+function fitScene() { const sc = document.querySelector('#scene .sc'); if (!sc) return; const k = Math.max(innerWidth / 1920, innerHeight / 1080); sc.style.transform = `translateX(-50%) scale(${k})`; }
+function applySkin() {
+  const k = S.skin || 'classic'; document.documentElement.dataset.skin = k; document.documentElement.dataset.fx = S.fx || 'on';
+  let sc = document.getElementById('scene'); if (!sc) { sc = document.createElement('div'); sc.id = 'scene'; document.body.insertBefore(sc, document.body.firstChild); }
+  sc.innerHTML = k === 'classic' ? '' : `<div class="sc">${sceneHtml(k)}</div>`; fitScene();
+  sc.classList.toggle('dim', typeof tab !== 'undefined' && tab !== 'home');
+}
+addEventListener('resize', fitScene);
+let hItems = [];
+const V8_ICO = {live: "<svg viewBox=\"0 0 260 260\" xmlns=\"http://www.w3.org/2000/svg\"> <defs><linearGradient id=\"tb\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\"1\" stop-color=\"#B9CCFF\"/></linearGradient><linearGradient id=\"ts\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#1B2F78\"/><stop offset=\"1\" stop-color=\"#0A1238\"/></linearGradient></defs> <g stroke=\"#fff\" stroke-width=\"9\" stroke-linecap=\"round\" fill=\"none\"><path d=\"M130 82 L88 30\"/><path d=\"M130 82 L172 30\"/></g> <g stroke=\"rgba(255,255,255,.7)\" stroke-width=\"6\" stroke-linecap=\"round\" fill=\"none\"><path d=\"M60 22 Q44 36 56 54\"/><path d=\"M42 14 Q18 36 38 66\"/><path d=\"M200 22 Q216 36 204 54\"/><path d=\"M218 14 Q242 36 222 66\"/></g> <circle cx=\"88\" cy=\"30\" r=\"8\" fill=\"#fff\"/><circle cx=\"172\" cy=\"30\" r=\"8\" fill=\"#fff\"/> <rect x=\"28\" y=\"82\" width=\"204\" height=\"140\" rx=\"30\" fill=\"url(#tb)\"/> <rect x=\"44\" y=\"98\" width=\"140\" height=\"108\" rx=\"20\" fill=\"url(#ts)\"/> <path d=\"M60 190 L96 150 L120 176 L146 140 L170 190 Z\" fill=\"rgba(106,165,255,.35)\"/> <circle cx=\"76\" cy=\"118\" r=\"8\" fill=\"#FF3D71\"/><text x=\"92\" y=\"124\" font-size=\"16\" font-weight=\"800\" fill=\"#fff\" font-family=\"Plus Jakarta Sans,sans-serif\" letter-spacing=\"2\">CANLI</text> <circle cx=\"208\" cy=\"124\" r=\"10\" fill=\"#7A93D6\"/><circle cx=\"208\" cy=\"156\" r=\"10\" fill=\"#7A93D6\"/><rect x=\"198\" y=\"182\" width=\"20\" height=\"6\" rx=\"3\" fill=\"#7A93D6\"/> <rect x=\"60\" y=\"222\" width=\"22\" height=\"14\" rx=\"5\" fill=\"#B9CCFF\"/><rect x=\"178\" y=\"222\" width=\"22\" height=\"14\" rx=\"5\" fill=\"#B9CCFF\"/></svg>", movie: "<svg viewBox=\"0 0 260 260\" xmlns=\"http://www.w3.org/2000/svg\"> <defs><linearGradient id=\"cb\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\"1\" stop-color=\"#D9C9FF\"/></linearGradient></defs> <g transform=\"rotate(-14 130 70)\"><rect x=\"30\" y=\"38\" width=\"200\" height=\"44\" rx=\"12\" fill=\"#1A0E3A\"/> <path d=\"M52 38 L82 38 L58 82 L28 82 Z M104 38 L134 38 L110 82 L80 82 Z M156 38 L186 38 L162 82 L132 82 Z M208 38 L232 38 L232 62 L214 82 L184 82 Z\" fill=\"#fff\"/></g> <rect x=\"30\" y=\"92\" width=\"200\" height=\"132\" rx=\"20\" fill=\"url(#cb)\"/> <rect x=\"30\" y=\"92\" width=\"200\" height=\"22\" fill=\"#1A0E3A\" opacity=\".12\"/> <path d=\"M108 128 L108 192 L166 160 Z\" fill=\"#6A3BD6\"/> <g fill=\"#6A3BD6\" opacity=\".55\"><rect x=\"46\" y=\"200\" width=\"30\" height=\"8\" rx=\"4\"/><rect x=\"184\" y=\"200\" width=\"30\" height=\"8\" rx=\"4\"/></g> <g fill=\"#fff\" opacity=\".9\"><circle cx=\"48\" cy=\"104\" r=\"3.5\"/><circle cx=\"212\" cy=\"104\" r=\"3.5\"/></g></svg>", series: "<svg viewBox=\"0 0 260 260\" xmlns=\"http://www.w3.org/2000/svg\"> <defs><linearGradient id=\"s1\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\"1\" stop-color=\"#BFF3F0\"/></linearGradient></defs> <rect x=\"64\" y=\"22\" width=\"132\" height=\"22\" rx=\"11\" fill=\"rgba(255,255,255,.35)\"/> <rect x=\"46\" y=\"52\" width=\"168\" height=\"28\" rx=\"14\" fill=\"rgba(255,255,255,.6)\"/> <rect x=\"24\" y=\"90\" width=\"212\" height=\"140\" rx=\"26\" fill=\"url(#s1)\"/> <path d=\"M112 124 L112 198 L172 161 Z\" fill=\"#0E8F94\"/> <rect x=\"40\" y=\"104\" width=\"42\" height=\"22\" rx=\"11\" fill=\"#0E8F94\"/><text x=\"61\" y=\"120\" font-size=\"14\" font-weight=\"800\" fill=\"#fff\" text-anchor=\"middle\" font-family=\"Plus Jakarta Sans,sans-serif\">S1</text> <g fill=\"#0E8F94\" opacity=\".55\"><circle cx=\"190\" cy=\"212\" r=\"5\"/><circle cx=\"206\" cy=\"212\" r=\"5\"/><circle cx=\"222\" cy=\"212\" r=\"5\" opacity=\".5\"/></g></svg>"};
+
+function skinHome28(h, name) {
+  hItems = []; const now = Date.now(), pl = curPl();
+  const nowProg = x => { const a = epgArr(x); return a && a.find(q => q[0] <= now && q[1] > now); };
+  let liveSub = 'Tüm kanallar'; { const L0 = data.live; let f = null, fp = null; for (let i = 0; i < L0.length && i < 3000; i++) { if (favs.has(L0[i].k)) { const c = nowProg(L0[i]); if (c) { f = L0[i]; fp = c; break; } } } if (!f) for (let i = 0; i < L0.length && i < 3000; i++) { const c = nowProg(L0[i]); if (c) { f = L0[i]; fp = c; break; } } if (fp && fp[2]) liveSub = 'Şimdi: ' + fp[2]; }
+  const cont = Object.values(prog).filter(v => v.kind !== 'live' && v.d && v.t / v.d < .97).sort((a, b) => b.ts - a.ts);
+  const cm = cont.find(v => v.kind === 'movie'), cs = cont.find(v => v.kind !== 'movie');
+  const dayPick = arr => { const p = arr.filter(x => x.l); const a = p.length ? p : arr; return a.length ? a[(Math.floor(now / 864e5) * 7919) % a.length] : null; };
+  const mp = dayPick(data.movie), sp = dayPick(data.series);
+  const movieSub = cm ? 'Devam: ' + cm.n : mp ? 'Öneri: ' + mp.n : 'Film kütüphanesi';
+  const seriesSub = cs ? 'Devam: ' + cs.n : sp ? 'Öneri: ' + sp.n : 'Dizi kütüphanesi';
+  let st = '', stOk = true;
+  if (pl && pl.type === 'xtream' && pl.info && pl.info.exp) { const days = Math.ceil((pl.info.exp * 1000 - now) / 864e5); stOk = days > 0 && (!pl.info.status || /active/i.test(pl.info.status)); st = stOk ? `Bağlı · ${days} gün` : 'Abonelik doldu'; } else if (pl) st = pl.name;
+  const upd = pl && pl.updated ? (() => { const d = new Date(pl.updated), t = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }), dd = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(pl.updated).setHours(0, 0, 0, 0)) / 864e5); return dd <= 0 ? 'Bugün ' + t : dd === 1 ? 'Dün ' + t : d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }); })() : 'Güncelle';
+  const histN = Object.values(prog).filter(v => v.kind !== 'live').length;
+  const card = (id, ttl, lab, n, unit, sub, live) => `<button class="v8c ${id}" data-tab="${id}"><i class="v8r"></i><span class="v8in"><span class="v8g"></span><span class="v8i">${V8_ICO[id]}</span><span class="v8sh"></span><span class="v8lab">${lab}</span><span class="v8sub"><i style="background:${live ? '#FF3D71' : '#FFD36B'}"></i>${esc(sub)}</span><span class="v8tt">${ttl}</span><span class="v8n">${nf(n)}<small>${unit}</small></span></span></button>`;
+  const dk = (q, nm, sub, cl, ic) => `<button class="v8dk" data-q="${q}"><span class="v8di" style="background:linear-gradient(145deg,${cl})">${svg(ic)}</span><b>${nm}</b><small>${esc(sub)}</small></button>`;
+  /* arka plan afiş şeridi */
+  let wall = '';
+  if (S.fx !== 'off') {
+    const urls = []; [data.movie, data.series].forEach(arr => { const step = Math.max(1, Math.floor(Math.min(arr.length, 2000) / 24)); for (let i = 0; i < arr.length && urls.length < 48; i += step) if (arr[i].l) urls.push(arr[i].l); });
+    const tile = (i) => { const u = urls[i % Math.max(1, urls.length)]; const hu = (i * 47) % 360; return `<span class="v8p" style="--h:${hu}">${urls.length ? `<img src="${esc(u)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</span>`; };
+    const mrow = (cl, off) => { let t = ''; for (let i = 0; i < 8; i++) t += tile(off + i); return `<div class="v8m ${cl}">${t}${t}</div>`; };
+    wall = `<div class="v8wall"><div class="v8wi">${mrow('a', 0)}${mrow('b', 8)}${mrow('a', 16)}</div></div>`;
+  }
+  h.innerHTML = wall + `<div class="v8"><div class="v8t"><div class="v8lg">${logoSvg(54)}<span class="v8bn">OG <b>PLAYER</b></span></div><button class="v8pf" data-act="plchoose"><i>${esc((name || '?').trim().charAt(0).toUpperCase())}</i>${esc(name)} ▾</button><span class="v8sp"></span>${st ? `<span class="v8st"><i class="${stOk ? '' : 'bad'}"></i>${esc(st)}</span>` : ''}<div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>
+  <div class="v8cs"><div class="v8bm"></div><i class="v8s s1"></i><i class="v8s s2"></i><i class="v8s s3"></i>${card('live', 'Canlı TV', 'TÜM KANALLAR', data.live.length, 'kanal', liveSub, true)}${card('movie', 'Filmler', 'FİLMLER', data.movie.length, 'film', movieSub, false)}${card('series', 'Diziler', 'DİZİLER', data.series.length, 'dizi', seriesSub, false)}</div>
+  <div class="v8d">${dk('search', 'Ara', 'Kanal, film, dizi', '#3B82F6,#1D4ED8', IC.search)}${dk('fav', 'Favoriler', favs.size + ' öğe', '#FBA31A,#E8590C', IC.fav)}${dk('hist', 'Geçmiş', histN ? histN + ' kayıt' : 'Son izlenenler', '#A855F7,#6D28D9', IC.hist)}${dk('upd', 'Güncelle', upd, '#10C98F,#0B8A62', IC.dl)}${dk('set', 'Ayarlar', 'Görünüm, oynatıcı', '#64748B,#334155', IC.set)}${dk('lists', 'Listeler', playlists.length + ' liste', '#F43F5E,#BE123C', IC.list)}</div>
+  <div class="v8f">${footHtml()}</div></div>`;
+}
+function skinHome(h, name) {
+  if (S.skin === 'v28') return skinHome28(h, name);
+  hItems = []; const now = Date.now(), v13 = S.skin === 'v13';
+  const reg = (x, q) => hItems.push([x, q]) - 1;
+  const hue = s => { let a = 7; for (const c of String(s)) a = (a * 31 + c.charCodeAt(0)) | 0; return Math.abs(a) % 360; };
+  const img = (u, cls) => u ? `<img ${cls ? `class="${cls}" ` : ''}src="${esc(u)}" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()">` : '';
+  const pool = [...data.movie, ...data.series].filter(x => x.l);
+  const feat = pool.length ? pool[(Math.floor(now / 864e5) * 7919) % pool.length] : null;
+  let hero;
+  if (feat) {
+    const i = reg(feat), fi = reg(feat), isShow = feat.kind === 'show';
+    hero = `<section class="sk-hero"><div class="sk-ht"><div class="sk-eb"><i></i>ÖNE ÇIKAN · ${isShow ? 'DİZİ' : 'FİLM'}</div><h2 class="sk-title">${esc(feat.n)}</h2>
+      <div class="sk-meta"><span class="sk-chip">${isShow ? 'DİZİ' : 'FİLM'}</span>${feat.g ? `<span>${esc(feat.g)}</span>` : ''}${favs.has(feat.k) ? '<span style="color:var(--fav)">★ Favorilerinde</span>' : ''}</div>
+      <div class="sk-btns"><button class="sk-b pri" data-h="${i}">${svg(IC.play || 'M8 5v14l11-7z')}<span>${isShow ? 'Bölümleri gör' : 'İzle'}</span></button><button class="sk-b" data-hfav="${fi}">${favs.has(feat.k) ? '★ Favoriden çıkar' : '☆ Favori'}</button></div></div>
+      <div class="sk-pos">${img(feat.l)}</div></section>`;
+  } else hero = `<section class="sk-hero"><div class="sk-ht"><div class="sk-eb"><i></i>HOŞ GELDİN</div><h2 class="sk-title">OG Player</h2><div class="sk-meta"><span>${data.live.length ? nf(data.live.length) + ' canlı kanal' : 'Liste yükleniyor veya boş'}</span></div><div class="sk-btns"><button class="sk-b pri" data-tab="live">${svg(IC.live)}<span>Canlı TV</span></button></div></div></section>`;
+  /* canlı kanallar */
+  const live = []; const L0 = data.live, seen = new Set();
+  const nowProg = x => { const a = epgArr(x); return a && a.find(q => q[0] <= now && q[1] > now); };
+  for (let i = 0; i < L0.length && live.length < 14 && i < 4000; i++) if (favs.has(L0[i].k)) { live.push(L0[i]); seen.add(L0[i].k); }
+  for (let i = 0; i < L0.length && live.length < 14 && i < 4000; i++) { const x = L0[i]; if (!seen.has(x.k) && nowProg(x)) { live.push(x); seen.add(x.k); } }
+  for (let i = 0; i < L0.length && live.length < 14 && i < 4000; i++) { const x = L0[i]; if (!seen.has(x.k) && x.l) { live.push(x); seen.add(x.k); } }
+  for (let i = 0; i < L0.length && live.length < 14; i++) { const x = L0[i]; if (!seen.has(x.k)) { live.push(x); seen.add(x.k); } }
+  const liveCards = live.map(x => {
+    const c = nowProg(x), hu = hue(x.n), pr = c ? Math.min(100, (now - c[0]) / (c[1] - c[0]) * 100) : 0;
+    return `<button class="sk-c sk-lc" data-h="${reg(x, L0)}" style="--h:${hu}"><span class="sk-lg">${img(x.l)}<b>${esc((x.n || '?').trim().charAt(0).toUpperCase())}</b></span><span class="sk-lv">CANLI</span><span class="sk-ct"><b>${esc(x.n)}</b><small>${c ? esc(c[2] || '—') + ' · ' + hm(c[0]) + '–' + hm(c[1]) : 'Program bilgisi yok'}</small></span>${c ? `<i style="width:${pr}%"></i>` : ''}</button>`;
+  }).join('');
+  /* kaldığın yerden */
+  const cont = Object.entries(prog).filter(([, v]) => v.kind !== 'live' && v.d && v.t / v.d < .97).sort((a, b) => b[1].ts - a[1].ts).slice(0, 12).map(([k, v]) => ({ k, n: v.n, u: v.u, l: v.l, kind: v.kind, g: 'Devam et', pid: v.pid }));
+  const contCards = cont.map(x => { const v = prog[x.k]; return `<button class="sk-c sk-wc" data-h="${reg(x)}" style="--h:${hue(x.n)}">${img(x.l)}<span class="sk-ct"><b>${esc(x.n)}</b><small>${Math.max(1, Math.round((v.d - v.t) / 60))} dk kaldı</small></span><i style="width:${Math.min(100, v.t / v.d * 100)}%"></i></button>`; }).join('');
+  /* afiş rafları */
+  const posters = (arr, n) => { const out = [], step = Math.max(1, Math.floor(Math.min(arr.length, 3000) / (n * 2))); for (let i = 0; i < arr.length && out.length < n; i += step) if (arr[i].l && arr[i] !== feat) out.push(arr[i]); for (let i = 0; i < arr.length && out.length < n && i < 3000; i++) if (arr[i].l && arr[i] !== feat && !out.includes(arr[i])) out.push(arr[i]); return out; };
+  const pc = x => `<button class="sk-c sk-pc" data-h="${reg(x)}" style="--h:${hue(x.n)}"><span class="sk-pi">${img(x.l)}<em>${esc((x.n || '?').trim().charAt(0).toUpperCase())}</em></span><span class="sk-pn">${esc(x.n)}</span></button>`;
+  const mv = posters(data.movie, 16), sr = posters(data.series, 16);
+  const top10 = v13 ? mv.slice(0, 10).map((x, i) => `<button class="sk-c sk-tc" data-h="${reg(x)}" style="--h:${hue(x.n)}"><b class="sk-no">${i + 1}</b><span class="sk-pi">${img(x.l)}<em>${esc((x.n || '?').trim().charAt(0).toUpperCase())}</em></span></button>`).join('') : '';
+  const row = (title, badge, html, more) => html ? `<section class="sk-sec"><h3>${badge ? `<span class="sk-live">● CANLI</span>` : ''}${title}${more ? `<a data-tab="${more}" tabindex="-1">Hepsini gör ›</a>` : ''}</h3><div class="sk-row">${html}</div></section>` : '';
+  h.innerHTML = `<div class="hhead"><div class="brand">${logoSvg(54)}<div><div class="bn">OG <b>PLAYER</b></div><button class="bs" data-act="plchoose">${esc(name)} ▾</button></div></div><div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>` + hero +
+    row('Şimdi ekranlarda', true, liveCards, 'live') + row('Kaldığın yerden devam et', false, contCards) + (v13 ? row('Bu hafta ilk 10', false, top10) : '') + row('Filmler', false, mv.map(pc).join(''), 'movie') + row('Diziler', false, sr.map(pc).join(''), 'series') +
+    `<div class="hquick">${[['search', 'Ara', IC.search], ['fav', 'Favoriler', IC.fav], ['hist', 'Geçmiş', IC.hist], ['upd', 'Güncelle', IC.dl], ['set', 'Ayarlar', IC.set], ['lists', 'Listeler', IC.list]].map(([q, n, ic]) => `<button class="hq" data-q="${q}">${svg(ic)}<span>${n}</span></button>`).join('')}</div><div class="hfoot">${footHtml()}</div>`;
+}
+
+/* ============ otomatik güncelleme (GitHub: 10UR66/og-player → ota/) ============ */
+const OTA_BASE = 'https://raw.githubusercontent.com/10UR66/og-player/main/ota/';
+const REL_URL = 'https://github.com/10UR66/og-player/releases/latest';
+const cmpVer = (a, b) => { a = String(a).split('.'); b = String(b).split('.'); for (let i = 0; i < 3; i++) { const d = (+a[i] || 0) - (+b[i] || 0); if (d) return d; } return 0; };
+let otaBusy = false;
+function otaBar(kind, j) {
+  const b = $('#otabar'); if (!b) return;
+  b.innerHTML = kind === 'native'
+    ? `<span>Yeni uygulama sürümü <b>v${esc(j.ver)}</b> çıktı. Kurulum dosyasını indirmen gerekiyor.</span><button class="btn" data-ota="open">İndirme sayfası</button><button class="btn sec" data-ota="later">Sonra</button>`
+    : `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button class="btn" data-ota="apply">Güncelle</button><button class="btn sec" data-ota="later">Sonra</button>`;
+  b.hidden = false;
+}
+async function otaCheck(manual) {
+  try {
+    const r = await fetch(OTA_BASE + 'version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('http ' + r.status);
+    const j = await r.json();
+    if (cmpVer(j.ver, APP_VER) > 0) { otaBar(j.native && cmpVer(j.native, NATIVE_VER) > 0 ? 'native' : 'ota', j); return 'new'; }
+    if (manual) toast('Güncel sürümdesin · v' + APP_VER); return 'ok';
+  } catch (e) { if (manual) toast('Güncelleme denetlenemedi. İnternet bağlantısını kontrol et.'); return 'err'; }
+}
+async function otaApply() {
+  if (otaBusy) return; otaBusy = true; busy('Güncelleme indiriliyor…');
+  try {
+    const vj = await (await fetch(OTA_BASE + 'version.json?t=' + Date.now(), { cache: 'no-store' })).json();
+    const r = await fetch(OTA_BASE + 'app.html?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('http ' + r.status);
+    const h = await r.text();
+    if (h.length < 300000 || !h.includes("const APP_VER = '" + vj.ver + "'")) throw new Error('dosya eksik');
+    await idb.set('ota:html', h);
+    try { localStorage.removeItem('og.ota.h'); } catch { }
+    localStorage.setItem('og.ota.v', vj.ver); localStorage.setItem('og.ota.n', '0');
+    busy(false); toast('Güncellendi · yeniden başlatılıyor…', 1500); setTimeout(() => location.reload(), 600);
+  } catch (e) { busy(false); try { localStorage.removeItem('og.ota.h'); localStorage.removeItem('og.ota.v'); idb.del('ota:html'); } catch { } toast('Güncelleme yapılamadı: ' + (e.message || e), 5000); }
+  otaBusy = false;
+}
+function openExternal(u) { try { const A = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App; if (A && A.openUrl) return A.openUrl({ url: u }); } catch { } window.open(u, '_blank'); }
+document.addEventListener('click', e => {
+  const t = e.target.closest && e.target.closest('[data-ota]'); if (!t) return; const a = t.dataset.ota;
+  if (a === 'apply') otaApply(); else if (a === 'open') { openExternal(REL_URL); } else $('#otabar').hidden = true;
+});
+setTimeout(() => { try { localStorage.setItem('og.ota.n', '0'); if (!window.__ogOta && !localStorage.getItem('og.ota.v')) idb.del('ota:html'); } catch { } }, 5000);
+if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() => otaCheck(false), 6 * 3600 * 1000); }
 (async function init() {
-  applyTheme(); renderNav(); renderPlSel();
+  applyTheme(); applySkin(); renderNav(); renderPlSel();
   try { if (hasNativeFs() && Capacitor.Plugins.OGNative.getProxy) { const r = await Capacitor.Plugins.OGNative.getProxy(); nativeProxy = (r && r.base) || ''; } } catch { }
   for (const p of playlists) { const d = await idb.get('pl:' + p.id); if (d) store[p.id] = d; }
   rebuild(); setTab('home');

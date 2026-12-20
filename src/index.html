@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#0a0e16">
 <title>OG Player</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>/*CSS*/</style>
 </head>
 <body>
@@ -52,6 +54,7 @@
         <button class="pb" id="pmute" title="Ses"><svg viewBox="0 0 24 24"><path id="pmutei" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></svg></button>
         <input type="range" id="pvol" min="0" max="1" step="0.02" value="1">
         <span class="sp"></span>
+        <button class="pb" id="prec" hidden title="Kaydet"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor"/></svg></button>
         <button class="pb" id="psleep" title="Uyku zamanlayıcı">Zzz</button>
         <button class="pb" id="paspect" title="En-boy">Tam</button>
         <button class="pb" id="ppip" title="Küçük pencere"><svg viewBox="0 0 24 24"><path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 1.98 2 1.98h18c1.1 0 2-.88 2-1.98V5c0-1.1-.9-2-2-2zm0 16.01H3V4.98h18v14.03z"/></svg></button>
@@ -66,7 +69,9 @@
 <div id="modal" hidden><div class="sheet" id="sheet"></div></div>
 <div id="busy" hidden><div class="spin"></div><span id="busyt"></span></div>
 <div id="toast" hidden></div>
+<div id="otabar" hidden></div>
 
+<script>/*OTA_BOOT*/</script>
 <script>/*HLS*/</script>
 <script>/*MPEGTS*/</script>
 <script>/*APP*/</script>
