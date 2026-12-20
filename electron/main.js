@@ -1,5 +1,6 @@
 const { app, BrowserWindow, Menu, shell } = require('electron');
 const path = require('path');
+const rec = require('./rec');
 
 // Yayınlar için otomatik oynatma izni
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -13,6 +14,7 @@ function createWindow() {
       // Yayın sunucuları çoğunlukla CORS başlığı göndermez; masaüstü uygulamada bu kontrol kapatılır.
       webSecurity: false,
       allowRunningInsecureContent: true,
+      preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false
@@ -29,6 +31,6 @@ function createWindow() {
 const lock = app.requestSingleInstanceLock();
 if (!lock) app.quit();
 else {
-  app.whenReady().then(createWindow);
+  app.whenReady().then(() => { rec.init(); createWindow(); });
   app.on('window-all-closed', () => app.quit());
 }
