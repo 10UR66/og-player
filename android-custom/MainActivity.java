@@ -36,12 +36,14 @@ import androidx.media3.common.Player;
 import androidx.media3.common.TrackGroup;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
+import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.upstream.DefaultAllocator;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
@@ -100,6 +102,7 @@ public class MainActivity extends BridgeActivity {
     private FrameLayout exoHud;
     private TextView hudTitle;
     private TextView hudSub;
+    private TextView hudTechBadge;
     private TextView hudLiveBadge;
     private LinearLayout hudSeekRow;
     private SeekBar hudSeek;
@@ -110,6 +113,7 @@ public class MainActivity extends BridgeActivity {
     private TextView btnNext;
     private TextView btnBack10;
     private TextView btnFwd10;
+    private TextView btnFmt;
     private TextView btnAspect;
     private ExoPlayer exoPlayer;
 
@@ -118,16 +122,40 @@ public class MainActivity extends BridgeActivity {
     private boolean exoLive = true;
     private boolean exoHudVisible = false;
     private boolean exoSeeking = false;
+    private boolean exoStartedThisItem = false;
+    private boolean exoTriedAlt = false;
     private String exoAspect = "fill";
     private String exoBufMode = "high";
     private String exoCurrentUrl = "";
+    private String exoAltUrl = "";
+    private String exoFmtLabel = "TS";
+    private String exoResLabel = "";
     private int exoRetries = 0;
+    private long bufferingSinceMs = 0L;
 
     private final Runnable hideHudTask = this::hideExoHud;
+    private final Runnable stallWatchdogTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!exoActive || exoPlayer == null || !exoLive) return;
+            if (exoPlayer.getPlaybackState() == Player.STATE_BUFFERING && bufferingSinceMs > 0L) {
+                long waited = System.currentTimeMillis() - bufferingSinceMs;
+                if (waited >= 9000L) {
+                    bufferingSinceMs = System.currentTimeMillis();
+                    if (!exoStartedThisItem && !exoTriedAlt && !exoAltUrl.isEmpty()) {
+                        switchToAltFormat(false);
+                    } else {
+                        reconnectLiveStream();
+                    }
+                    return;
+                }
+            }
+            mainHandler.postDelayed(this, 2000L);
+        }
+    };
     private final Runnable retryTask = () -> {
         if (exoPlayer != null && exoActive && !exoCurrentUrl.isEmpty()) {
-            exoPlayer.prepare();
-            exoPlayer.play();
+            reconnectLiveStream();
         }
     };
     private final Runnable tickTask = new Runnable() {
@@ -183,6 +211,7 @@ public class MainActivity extends BridgeActivity {
         if (exoActive && !exoMini && event.getAction() == KeyEvent.ACTION_DOWN) {
             int code = event.getKeyCode();
             if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
+                setWebViewHidden(false);
                 emitExoEvent("close", makePosObj());
                 return true;
             }
@@ -299,7 +328,6 @@ public class MainActivity extends BridgeActivity {
         exoRoot = new FrameLayout(this);
         exoRoot.setBackgroundColor(Color.BLACK);
         exoRoot.setVisibility(View.GONE);
-        exoRoot.setElevation(dp(16));
 
         playerView = new PlayerView(this);
         playerView.setUseController(false);
@@ -342,13 +370,13 @@ public class MainActivity extends BridgeActivity {
         errBtns.addView(makePillBtn("Tekrar Dene", Color.parseColor("#2563EB"), v -> {
             exoErrBox.setVisibility(View.GONE);
             exoRetries = 0;
-            if (exoPlayer != null && !exoCurrentUrl.isEmpty()) {
-                exoSpinner.setVisibility(View.VISIBLE);
-                exoPlayer.prepare();
-                exoPlayer.play();
-            }
+            reconnectLiveStream();
         }));
-        errBtns.addView(makePillBtn("Kapat", Color.parseColor("#33FFFFFF"), v -> emitExoEvent("close", makePosObj())));
+        errBtns.addView(makePillBtn("TS ⇄ HLS", Color.parseColor("#1D4ED8"), v -> switchToAltFormat(true)));
+        errBtns.addView(makePillBtn("Kapat", Color.parseColor("#33FFFFFF"), v -> {
+            setWebViewHidden(false);
+            emitExoEvent("close", makePosObj());
+        }));
         exoErrBox.addView(errBtns);
         FrameLayout.LayoutParams errLp = new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER
@@ -374,7 +402,10 @@ public class MainActivity extends BridgeActivity {
             new int[] { Color.parseColor("#CC000000"), Color.TRANSPARENT }
         );
         topBar.setBackground(topGrad);
-        topBar.addView(makePillBtn("← Geri", Color.parseColor("#44000000"), v -> emitExoEvent("close", makePosObj())));
+        topBar.addView(makePillBtn("← Geri", Color.parseColor("#44000000"), v -> {
+            setWebViewHidden(false);
+            emitExoEvent("close", makePosObj());
+        }));
 
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
@@ -396,6 +427,24 @@ public class MainActivity extends BridgeActivity {
         titleCol.addView(hudSub);
         topBar.addView(titleCol);
 
+        hudTechBadge = new TextView(this);
+        hudTechBadge.setText("EXO · TS");
+        hudTechBadge.setTextColor(Color.parseColor("#93C5FD"));
+        hudTechBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        hudTechBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        hudTechBadge.setPadding(dp(10), dp(6), dp(10), dp(6));
+        GradientDrawable techBg = new GradientDrawable();
+        techBg.setColor(Color.parseColor("#551E3A8A"));
+        techBg.setCornerRadius(dp(14));
+        techBg.setStroke(dp(1), Color.parseColor("#6660A5FA"));
+        hudTechBadge.setBackground(techBg);
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbLp.setMargins(0, 0, dp(6), 0);
+        hudTechBadge.setLayoutParams(tbLp);
+        topBar.addView(hudTechBadge);
+
+        btnFmt = makePillBtn("TS ⇄ HLS", Color.parseColor("#44000000"), v -> switchToAltFormat(true));
+        topBar.addView(btnFmt);
         topBar.addView(makePillBtn("Ses / Alt", Color.parseColor("#44000000"), v -> openTracksDialog()));
         btnAspect = makePillBtn("Tam", Color.parseColor("#44000000"), v -> cycleAspect());
         topBar.addView(btnAspect);
@@ -516,6 +565,76 @@ public class MainActivity extends BridgeActivity {
         ));
     }
 
+    private void setWebViewHidden(boolean hidden) {
+        WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+        if (wv == null) return;
+        int target = hidden ? View.INVISIBLE : View.VISIBLE;
+        if (wv.getVisibility() != target) {
+            wv.setVisibility(target);
+        }
+    }
+
+    private static String detectFmtLabel(String url) {
+        if (url == null) return "AKIS";
+        String low = url.split("\\?")[0].toLowerCase(Locale.ROOT);
+        if (low.endsWith(".m3u8")) return "HLS";
+        if (low.endsWith(".ts")) return "TS";
+        if (low.endsWith(".mkv")) return "MKV";
+        if (low.endsWith(".mp4")) return "MP4";
+        return "TS";
+    }
+
+    private void updateTechBadge() {
+        if (hudTechBadge == null) return;
+        String txt = "EXO · " + exoFmtLabel + (exoResLabel.isEmpty() ? "" : " · " + exoResLabel);
+        hudTechBadge.setText(txt);
+    }
+
+    private MediaItem buildMediaItem(String url, boolean isLive) {
+        MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(url));
+        String low = url.split("\\?")[0].toLowerCase(Locale.ROOT);
+        if (isLive && low.endsWith(".m3u8")) {
+            b.setLiveConfiguration(
+                new MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(6000L)
+                    .setMinPlaybackSpeed(0.98f)
+                    .setMaxPlaybackSpeed(1.02f)
+                    .build()
+            );
+        }
+        return b.build();
+    }
+
+    private void reconnectLiveStream() {
+        if (exoPlayer == null || !exoActive || exoCurrentUrl.isEmpty()) return;
+        exoSpinner.setVisibility(View.VISIBLE);
+        bufferingSinceMs = System.currentTimeMillis();
+        exoPlayer.stop();
+        exoPlayer.setMediaItem(buildMediaItem(exoCurrentUrl, exoLive));
+        exoPlayer.prepare();
+        exoPlayer.setPlayWhenReady(true);
+    }
+
+    private void switchToAltFormat(boolean fromUser) {
+        if (exoAltUrl == null || exoAltUrl.isEmpty() || exoPlayer == null || !exoActive) return;
+        String prev = exoCurrentUrl;
+        exoCurrentUrl = exoAltUrl;
+        exoAltUrl = prev;
+        exoTriedAlt = true;
+        exoRetries = 0;
+        exoResLabel = "";
+        exoFmtLabel = detectFmtLabel(exoCurrentUrl);
+        updateTechBadge();
+        exoErrBox.setVisibility(View.GONE);
+        reconnectLiveStream();
+        if (fromUser) {
+            showExoHud();
+            JSObject d = new JSObject();
+            d.put("xfmt", "HLS".equals(exoFmtLabel) ? "m3u8" : "ts");
+            emitExoEvent("xfmt", d);
+        }
+    }
+
     private void buildExoPlayerIfNeeded(String bufMode) {
         if (exoPlayer != null && bufMode.equals(exoBufMode)) return;
         if (exoPlayer != null) {
@@ -524,34 +643,45 @@ public class MainActivity extends BridgeActivity {
         }
         exoBufMode = bufMode;
 
-        int minBuf = "low".equals(bufMode) ? 4000 : "norm".equals(bufMode) ? 10000 : 15000;
-        int maxBuf = "low".equals(bufMode) ? 15000 : "norm".equals(bufMode) ? 35000 : 50000;
-        int playBuf = "low".equals(bufMode) ? 800 : "norm".equals(bufMode) ? 1200 : 1500;
-        int rebuf = "low".equals(bufMode) ? 1500 : "norm".equals(bufMode) ? 2500 : 3500;
+        int minBuf = "low".equals(bufMode) ? 3000 : "norm".equals(bufMode) ? 8000 : 12000;
+        int maxBuf = "low".equals(bufMode) ? 10000 : "norm".equals(bufMode) ? 22000 : 32000;
+        int playBuf = "low".equals(bufMode) ? 600 : "norm".equals(bufMode) ? 900 : 1200;
+        int rebuf = "low".equals(bufMode) ? 1200 : "norm".equals(bufMode) ? 1600 : 2000;
+        int maxBytes = "low".equals(bufMode) ? 12 * 1024 * 1024 : "norm".equals(bufMode) ? 24 * 1024 * 1024 : 36 * 1024 * 1024;
 
         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setUserAgent("VLC/3.0.20 LibVLC/3.0.20")
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(20000);
+            .setKeepPostFor302Redirects(true)
+            .setUserAgent("IPTVSmartersPlayer")
+            .setConnectTimeoutMs(10000)
+            .setReadTimeoutMs(12000);
 
         DefaultExtractorsFactory extractors = new DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
             .setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
-                    | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+                    | DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
+                    | DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM
             )
-            .setTsExtractorTimestampSearchBytes(600 * 188);
+            .setTsExtractorTimestampSearchBytes(1500 * 188);
 
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this, extractors)
             .setDataSourceFactory(httpFactory);
 
         DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-            .setEnableDecoderFallback(true);
+            .setEnableDecoderFallback(true)
+            .setAllowedVideoJoiningTimeMs(5000L);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            renderersFactory.forceEnableMediaCodecAsynchronousQueueing();
+        }
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+            .setAllocator(new DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(minBuf, maxBuf, playBuf, rebuf)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setTargetBufferBytes(maxBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(0, false)
             .build();
 
         exoPlayer = new ExoPlayer.Builder(this, renderersFactory)
@@ -564,16 +694,34 @@ public class MainActivity extends BridgeActivity {
             public void onPlaybackStateChanged(int state) {
                 if (exoSpinner == null) return;
                 if (state == Player.STATE_BUFFERING) {
+                    bufferingSinceMs = System.currentTimeMillis();
                     exoSpinner.setVisibility(View.VISIBLE);
                 } else if (state == Player.STATE_READY) {
+                    bufferingSinceMs = 0L;
                     exoRetries = 0;
+                    exoStartedThisItem = true;
                     exoSpinner.setVisibility(View.GONE);
                     exoErrBox.setVisibility(View.GONE);
                     updatePlayPauseLabel();
+                    emitExoEvent("ready", new JSObject());
                 } else if (state == Player.STATE_ENDED) {
+                    bufferingSinceMs = 0L;
                     exoSpinner.setVisibility(View.GONE);
-                    if (!exoLive) emitExoEvent("ended", makePosObj());
+                    if (exoLive) {
+                        reconnectLiveStream();
+                    } else {
+                        emitExoEvent("ended", makePosObj());
+                    }
                 }
+            }
+
+            @Override
+            public void onVideoSizeChanged(VideoSize videoSize) {
+                if (videoSize.height >= 2000 || videoSize.width >= 3600) exoResLabel = "4K";
+                else if (videoSize.height >= 1000) exoResLabel = "1080p";
+                else if (videoSize.height >= 700) exoResLabel = "720p";
+                else if (videoSize.height > 0) exoResLabel = videoSize.height + "p";
+                updateTechBadge();
             }
 
             @Override
@@ -583,20 +731,32 @@ public class MainActivity extends BridgeActivity {
 
             @Override
             public void onPlayerError(PlaybackException error) {
-                if (exoLive && exoRetries < 5) {
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && exoPlayer != null) {
+                    exoSpinner.setVisibility(View.VISIBLE);
+                    exoPlayer.seekToDefaultPosition();
+                    exoPlayer.prepare();
+                    exoPlayer.setPlayWhenReady(true);
+                    return;
+                }
+                if (exoLive && !exoStartedThisItem && !exoTriedAlt && !exoAltUrl.isEmpty()) {
+                    switchToAltFormat(false);
+                    return;
+                }
+                if (exoLive && exoRetries < 6) {
                     exoRetries++;
                     exoSpinner.setVisibility(View.VISIBLE);
                     mainHandler.removeCallbacks(retryTask);
-                    mainHandler.postDelayed(retryTask, 1200L * exoRetries);
+                    mainHandler.postDelayed(retryTask, 900L * exoRetries);
                     return;
                 }
                 exoSpinner.setVisibility(View.GONE);
                 if (!exoMini) {
-                    exoErrText.setText("Yayın açılamadı (" + error.getErrorCodeName() + ").\nTekrar deneyin veya başka kanal seçin.");
+                    exoErrText.setText("Yayın açılamadı (" + error.getErrorCodeName() + ").\nTekrar deneyin veya üstten TS ⇄ HLS değiştirin.");
                     exoErrBox.setVisibility(View.VISIBLE);
                 }
                 JSObject err = new JSObject();
                 err.put("code", error.getErrorCodeName());
+                err.put("message", error.getErrorCodeName());
                 emitExoEvent("error", err);
             }
         });
@@ -604,17 +764,25 @@ public class MainActivity extends BridgeActivity {
         playerView.setPlayer(exoPlayer);
     }
 
-    void startExoPlay(String url, String title, String sub, boolean isLive, String aspect, String bufMode,
+    void startExoPlay(String url, String altUrl, String title, String sub, boolean isLive, String aspect, String bufMode,
                       boolean mini, double left, double top, double width, double height, double vw, double vh, long resumeMs) {
         ensureExoUi();
         buildExoPlayerIfNeeded(bufMode != null && !bufMode.isEmpty() ? bufMode : "high");
         mainHandler.removeCallbacks(retryTask);
+        mainHandler.removeCallbacks(stallWatchdogTask);
 
         exoActive = true;
         exoMini = mini;
         exoLive = isLive;
         exoCurrentUrl = url;
+        exoAltUrl = altUrl != null ? altUrl : "";
         exoRetries = 0;
+        exoStartedThisItem = false;
+        exoTriedAlt = false;
+        exoResLabel = "";
+        exoFmtLabel = detectFmtLabel(url);
+        bufferingSinceMs = System.currentTimeMillis();
+        updateTechBadge();
 
         hudTitle.setText(title != null ? title : "");
         hudSub.setText(sub != null ? sub : "");
@@ -624,6 +792,7 @@ public class MainActivity extends BridgeActivity {
         btnFwd10.setVisibility(isLive ? View.GONE : View.VISIBLE);
         btnPrev.setVisibility(isLive ? View.VISIBLE : View.GONE);
         btnNext.setVisibility(isLive ? View.VISIBLE : View.GONE);
+        if (btnFmt != null) btnFmt.setVisibility(isLive && !exoAltUrl.isEmpty() ? View.VISIBLE : View.GONE);
         exoErrBox.setVisibility(View.GONE);
         exoSpinner.setVisibility(View.VISIBLE);
 
@@ -633,14 +802,16 @@ public class MainActivity extends BridgeActivity {
 
         if (!mini) {
             playerFullscreen = true;
+            setWebViewHidden(true);
             applyImmersive(this, true);
             showExoHud();
         } else {
+            setWebViewHidden(false);
             hideExoHud();
         }
 
-        MediaItem mediaItem = MediaItem.fromUri(Uri.parse(url));
-        exoPlayer.setMediaItem(mediaItem);
+        exoPlayer.stop();
+        exoPlayer.setMediaItem(buildMediaItem(url, isLive));
         exoPlayer.prepare();
         if (!isLive && resumeMs > 5000L) {
             exoPlayer.seekTo(resumeMs);
@@ -649,6 +820,9 @@ public class MainActivity extends BridgeActivity {
 
         mainHandler.removeCallbacks(tickTask);
         mainHandler.postDelayed(tickTask, 1000);
+        if (isLive) {
+            mainHandler.postDelayed(stallWatchdogTask, 2500L);
+        }
     }
 
     void applyExoLayout(boolean mini, double left, double top, double width, double height, double vw, double vh) {
@@ -656,6 +830,7 @@ public class MainActivity extends BridgeActivity {
         exoMini = mini;
         FrameLayout.LayoutParams lp;
         if (mini && width > 10 && height > 10 && vw > 0 && vh > 0) {
+            setWebViewHidden(false);
             WebView wv = getBridge() != null ? getBridge().getWebView() : null;
             int wvW = wv != null && wv.getWidth() > 0 ? wv.getWidth() : getResources().getDisplayMetrics().widthPixels;
             int wvH = wv != null && wv.getHeight() > 0 ? wv.getHeight() : getResources().getDisplayMetrics().heightPixels;
@@ -682,11 +857,13 @@ public class MainActivity extends BridgeActivity {
         if (full) {
             exoMini = false;
             playerFullscreen = true;
+            setWebViewHidden(true);
             applyImmersive(this, true);
             applyExoLayout(false, 0, 0, 0, 0, 0, 0);
             showExoHud();
         } else {
             playerFullscreen = false;
+            setWebViewHidden(false);
             applyImmersive(this, false);
             applyExoLayout(true, left, top, width, height, vw, vh);
         }
@@ -696,10 +873,14 @@ public class MainActivity extends BridgeActivity {
         mainHandler.removeCallbacks(hideHudTask);
         mainHandler.removeCallbacks(retryTask);
         mainHandler.removeCallbacks(tickTask);
+        mainHandler.removeCallbacks(stallWatchdogTask);
         if (exoActive) emitProgress();
         exoActive = false;
         exoMini = false;
         exoCurrentUrl = "";
+        exoAltUrl = "";
+        bufferingSinceMs = 0L;
+        setWebViewHidden(false);
         if (exoPlayer != null) {
             try { exoPlayer.stop(); exoPlayer.clearMediaItems(); } catch (Exception ignored) {}
         }
@@ -1171,12 +1352,17 @@ public class MainActivity extends BridgeActivity {
         @PluginMethod
         public void exoPlay(PluginCall call) {
             String url = call.getString("url", "");
+            String altUrl = call.getString("altUrl", "");
             String title = call.getString("title", "");
-            String sub = call.getString("sub", "");
-            boolean isLive = Boolean.TRUE.equals(call.getBoolean("isLive", true));
+            String sub = call.getString("sub");
+            if (sub == null) sub = call.getString("subtitle", "");
+            Boolean liveOpt = call.getBoolean("isLive");
+            if (liveOpt == null) liveOpt = call.getBoolean("live", true);
+            boolean isLive = Boolean.TRUE.equals(liveOpt);
             String aspect = call.getString("aspect", "fill");
             String buf = call.getString("buf", "high");
-            boolean mini = Boolean.TRUE.equals(call.getBoolean("mini", false));
+            Boolean miniOpt = call.getBoolean("mini");
+            boolean mini = miniOpt != null ? Boolean.TRUE.equals(miniOpt) : !Boolean.TRUE.equals(call.getBoolean("full", true));
             double left = call.getDouble("left", 0.0);
             double top = call.getDouble("top", 0.0);
             double width = call.getDouble("width", 0.0);
@@ -1187,7 +1373,8 @@ public class MainActivity extends BridgeActivity {
 
             MainActivity act = instance;
             if (act != null && !url.isEmpty()) {
-                act.runOnUiThread(() -> act.startExoPlay(url, title, sub, isLive, aspect, buf, mini, left, top, width, height, vw, vh, resumeMs));
+                final String finalSub = sub;
+                act.runOnUiThread(() -> act.startExoPlay(url, altUrl, title, finalSub, isLive, aspect, buf, mini, left, top, width, height, vw, vh, resumeMs));
             }
             call.resolve();
         }
