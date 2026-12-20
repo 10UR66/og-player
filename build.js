@@ -3,7 +3,7 @@ const fs = require('fs'), path = require('path');
 const r = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
 const safe = s => s.replace(/\/\/# sourceMappingURL=.*$/gm, '').replace(/<\/script/gi, '<\\/script');
 const pkg = JSON.parse(r('package.json'));
-const ver = pkg.version || '1.6.1';
+const ver = pkg.version || '2.0.0';
 const otaBoot = `window.OG_BUILT='${ver}';(function(){try{if(window.__ogOta)return;var L=localStorage,v=L.getItem('og.ota.v');if(!v)return;
 function c(a,b){a=a.split('.');b=b.split('.');for(var i=0;i<3;i++){var d=(+a[i]||0)-(+b[i]||0);if(d)return d}return 0}
 function drop(){L.removeItem('og.ota.v');L.removeItem('og.ota.h');L.removeItem('og.ota.n')}
@@ -28,7 +28,7 @@ fs.mkdirSync(path.join(__dirname, 'ota'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, 'ota/app.html'), html);
 fs.writeFileSync(path.join(__dirname, 'ota/version.json'), JSON.stringify({
   ver,
-  native: '1.2.0',
-  note: 'OTA IndexedDB depolama, V28 afis duvari performans iyilestirmesi ve zamanlayici temizligi'
+  native: '2.0.0',
+  note: 'Donanimsal Media3 ExoPlayer (donmasiz 4K/HEVC), Guidaplayer tarzi ferah TV arayuzu ve ana ekran Guncel mi? butonu'
 }, null, 2) + '\n');
 console.log('dist/index.html & ota/app.html', (html.length / 1024).toFixed(0) + ' KB (v' + ver + ')');
