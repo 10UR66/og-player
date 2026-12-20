@@ -119,11 +119,13 @@ public class MainActivity extends BridgeActivity {
     private TextView btnFwd10;
     private TextView btnFmt;
     private TextView btnAspect;
+    private TextView btnFav;
     private ExoPlayer exoPlayer;
 
     private boolean exoActive = false;
     private boolean exoMini = false;
     private boolean exoLive = true;
+    private boolean exoIsFav = false;
     private boolean exoHudVisible = false;
     private boolean exoSeeking = false;
     private boolean exoStartedThisItem = false;
@@ -219,70 +221,80 @@ public class MainActivity extends BridgeActivity {
                 emitExoEvent("close", makePosObj());
                 return true;
             }
-            if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_CHANNEL_UP || code == KeyEvent.KEYCODE_PAGE_UP) {
+            if (code == KeyEvent.KEYCODE_CHANNEL_UP || code == KeyEvent.KEYCODE_PAGE_UP) {
                 if (exoLive) {
-                    JSObject d = new JSObject();
-                    d.put("d", -1);
+                    JSObject d = new JSObject(); d.put("d", -1);
                     emitExoEvent("step", d);
-                    showExoHud();
                     return true;
                 }
             }
-            if (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_CHANNEL_DOWN || code == KeyEvent.KEYCODE_PAGE_DOWN) {
+            if (code == KeyEvent.KEYCODE_CHANNEL_DOWN || code == KeyEvent.KEYCODE_PAGE_DOWN) {
                 if (exoLive) {
-                    JSObject d = new JSObject();
-                    d.put("d", 1);
+                    JSObject d = new JSObject(); d.put("d", 1);
                     emitExoEvent("step", d);
-                    showExoHud();
                     return true;
                 }
-            }
-            if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_MEDIA_REWIND) {
-                if (!exoLive && exoPlayer != null) {
-                    long delta = code == KeyEvent.KEYCODE_MEDIA_REWIND ? -30000L : -10000L;
-                    exoPlayer.seekTo(Math.max(0, exoPlayer.getCurrentPosition() + delta));
-                    showExoHud();
-                    return true;
-                }
-                showExoHud();
-                return true;
-            }
-            if (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
-                if (!exoLive && exoPlayer != null) {
-                    long delta = code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ? 30000L : 10000L;
-                    long dur = exoPlayer.getDuration();
-                    long next = exoPlayer.getCurrentPosition() + delta;
-                    exoPlayer.seekTo(dur > 0 ? Math.min(dur, next) : next);
-                    showExoHud();
-                    return true;
-                }
-                showExoHud();
-                return true;
             }
             if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_SPACE) {
                 togglePlayPause();
                 showExoHud();
                 return true;
             }
-            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
-                if (!exoHudVisible) {
-                    showExoHud();
-                    return true;
-                }
-                View focused = getCurrentFocus();
-                if (focused == null || focused == exoRoot || focused == playerView) {
-                    togglePlayPause();
-                    showExoHud();
-                    return true;
-                }
-            }
             if (code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_PROG_GREEN) {
                 openTracksDialog();
                 return true;
             }
             if (code == KeyEvent.KEYCODE_PROG_RED) {
+                exoIsFav = !exoIsFav;
+                updateFavLabel();
                 emitExoEvent("fav", new JSObject());
                 return true;
+            }
+            if (exoHudVisible) {
+                resetHudTimer();
+                if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+                    || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                    || code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                    View f = getCurrentFocus();
+                    if (f == null || f == exoRoot || f == playerView) {
+                        if (btnPlayPause != null) btnPlayPause.requestFocus();
+                        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) return true;
+                    }
+                    return super.dispatchKeyEvent(event);
+                }
+            } else {
+                if (code == KeyEvent.KEYCODE_DPAD_UP && exoLive) {
+                    JSObject d = new JSObject(); d.put("d", -1);
+                    emitExoEvent("step", d);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN && exoLive) {
+                    JSObject d = new JSObject(); d.put("d", 1);
+                    emitExoEvent("step", d);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_MEDIA_REWIND) {
+                    if (!exoLive && exoPlayer != null) {
+                        long delta = code == KeyEvent.KEYCODE_MEDIA_REWIND ? -30000L : -10000L;
+                        exoPlayer.seekTo(Math.max(0, exoPlayer.getCurrentPosition() + delta));
+                    }
+                    showExoHud();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
+                    if (!exoLive && exoPlayer != null) {
+                        long delta = code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ? 30000L : 10000L;
+                        long dur = exoPlayer.getDuration();
+                        long next = exoPlayer.getCurrentPosition() + delta;
+                        exoPlayer.seekTo(dur > 0 ? Math.min(dur, next) : next);
+                    }
+                    showExoHud();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                    showExoHud();
+                    return true;
+                }
             }
         }
         return super.dispatchKeyEvent(event);
@@ -546,7 +558,12 @@ public class MainActivity extends BridgeActivity {
         View spacer = new View(this);
         spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
         ctrlRow.addView(spacer);
-        ctrlRow.addView(makePillBtn("★ Favori", Color.parseColor("#33FFFFFF"), v -> emitExoEvent("fav", new JSObject())));
+        btnFav = makePillBtn("☆ Favori", Color.parseColor("#33FFFFFF"), v -> {
+            exoIsFav = !exoIsFav;
+            updateFavLabel();
+            emitExoEvent("fav", new JSObject());
+        });
+        ctrlRow.addView(btnFav);
 
         botWrap.addView(ctrlRow);
         exoHud.addView(botWrap, new FrameLayout.LayoutParams(
@@ -768,7 +785,7 @@ public class MainActivity extends BridgeActivity {
         playerView.setPlayer(exoPlayer);
     }
 
-    void startExoPlay(String url, String altUrl, String title, String sub, boolean isLive, String aspect, String bufMode,
+    void startExoPlay(String url, String altUrl, String title, String sub, boolean isLive, boolean isFav, String aspect, String bufMode,
                       boolean mini, double left, double top, double width, double height, double vw, double vh, long resumeMs) {
         ensureExoUi();
         buildExoPlayerIfNeeded(bufMode != null && !bufMode.isEmpty() ? bufMode : "high");
@@ -778,6 +795,7 @@ public class MainActivity extends BridgeActivity {
         exoActive = true;
         exoMini = mini;
         exoLive = isLive;
+        exoIsFav = isFav;
         exoCurrentUrl = url;
         exoAltUrl = altUrl != null ? altUrl : "";
         exoRetries = 0;
@@ -787,6 +805,7 @@ public class MainActivity extends BridgeActivity {
         exoFmtLabel = detectFmtLabel(url);
         bufferingSinceMs = System.currentTimeMillis();
         updateTechBadge();
+        updateFavLabel();
 
         hudTitle.setText(title != null ? title : "");
         hudSub.setText(sub != null ? sub : "");
@@ -937,10 +956,21 @@ public class MainActivity extends BridgeActivity {
         btnPlayPause.setText(exoPlayer.isPlaying() ? "⏸ Duraklat" : "▶ Oynat");
     }
 
+    private void updateFavLabel() {
+        if (btnFav == null) return;
+        btnFav.setText(exoIsFav ? "★ Favoride" : "☆ Favori");
+        btnFav.setTextColor(exoIsFav ? Color.parseColor("#FACC15") : Color.WHITE);
+    }
+
     private void showExoHud() {
         if (exoHud == null || exoMini) return;
         exoHudVisible = true;
         exoHud.setVisibility(View.VISIBLE);
+        if (btnPlayPause != null) {
+            btnPlayPause.post(() -> {
+                if (exoHudVisible && btnPlayPause != null) btnPlayPause.requestFocus();
+            });
+        }
         resetHudTimer();
     }
 
@@ -954,7 +984,7 @@ public class MainActivity extends BridgeActivity {
 
     private void resetHudTimer() {
         mainHandler.removeCallbacks(hideHudTask);
-        mainHandler.postDelayed(hideHudTask, 4000);
+        mainHandler.postDelayed(hideHudTask, 6000);
     }
 
     private void updateProgressUi() {
@@ -1463,6 +1493,7 @@ public class MainActivity extends BridgeActivity {
             Boolean liveOpt = call.getBoolean("isLive");
             if (liveOpt == null) liveOpt = call.getBoolean("live", true);
             boolean isLive = Boolean.TRUE.equals(liveOpt);
+            boolean isFav = Boolean.TRUE.equals(call.getBoolean("isFav", false));
             String aspect = call.getString("aspect", "fill");
             String buf = call.getString("buf", "high");
             Boolean miniOpt = call.getBoolean("mini");
@@ -1478,7 +1509,7 @@ public class MainActivity extends BridgeActivity {
             MainActivity act = instance;
             if (act != null && !url.isEmpty()) {
                 final String finalSub = sub;
-                act.runOnUiThread(() -> act.startExoPlay(url, altUrl, title, finalSub, isLive, aspect, buf, mini, left, top, width, height, vw, vh, resumeMs));
+                act.runOnUiThread(() -> act.startExoPlay(url, altUrl, title, finalSub, isLive, isFav, aspect, buf, mini, left, top, width, height, vw, vh, resumeMs));
             }
             call.resolve();
         }
