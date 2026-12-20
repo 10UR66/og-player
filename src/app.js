@@ -64,13 +64,15 @@ if (!S._v12) { S.aspect = 'fill'; S.buf = 'high'; S._v12 = 1; LS.set('st', S); }
 const ASPECT_BTN = { fill: 'Tam', cover: 'Doldur', contain: '16:9' };
 const ASPECT_TR = { fill: 'Tam ekran (ekranı kapla)', cover: 'Doldur (yakınlaştır)', contain: '16:9 (orijinal oran)' };
 let nativeProxy = '';
+let hasExo = false;
+const useExo = () => hasExo && (S.engine === 'auto' || S.engine === 'exo');
 let playlists = LS.get('pl', []);
 let activePid = LS.get('act', 'all');
 let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '1.6.1';
+const APP_VER = '2.0.0';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -386,10 +388,10 @@ function layout() {
   const w = $('#list').clientWidth || 360;
   L.grid = tab === 'movie' || tab === 'series';
   if (L.grid) {
-    const gap = 12, pad = 14, min = w < 520 ? 104 : 140;
+    const gap = 10, pad = 12, min = w < 520 ? 96 : w < 900 ? 110 : 126;
     L.cols = Math.max(2, Math.floor((w - pad * 2 + gap) / (min + gap)));
-    L.cardW = (w - pad * 2 - gap * (L.cols - 1)) / L.cols; L.rowH = Math.round(L.cardW * 1.5 + 64);
-  } else { L.cols = 1; L.rowH = 68; }
+    L.cardW = (w - pad * 2 - gap * (L.cols - 1)) / L.cols; L.rowH = Math.round(L.cardW * 1.48 + 46);
+  } else { L.cols = 1; L.rowH = isWide() ? 50 : 68; }
   $('#vs').style.height = Math.ceil(view.length / L.cols) * L.rowH + 'px';
 }
 function renderNav() {
@@ -481,12 +483,29 @@ function openEntry(x) {
   openPlayer(x, queue, Math.max(0, queue.indexOf(x)));
 }
 /* ---- önizleme (mini oynatıcı) ve yan panel ---- */
+function slotBounds() {
+  const sl = $('#pslot');
+  if (!sl) return { left: 0, top: 0, width: 0, height: 0, vw: innerWidth, vh: innerHeight };
+  const r = sl.getBoundingClientRect();
+  return { left: r.left, top: r.top, width: r.width, height: r.height, vw: innerWidth, vh: innerHeight };
+}
 function placeMini() {
-  const sl = $('#pslot'); if (!P.mini || !sl) return; const r = sl.getBoundingClientRect(), p = $('#player');
+  const sl = $('#pslot'); if (!P.mini || !sl) return;
+  const r = sl.getBoundingClientRect();
+  if (P.exoActive && hasExo) {
+    Capacitor.Plugins.OGNative.exoUpdateBounds({ left: r.left, top: r.top, width: r.width, height: r.height, vw: innerWidth, vh: innerHeight }).catch(() => { });
+    return;
+  }
+  const p = $('#player');
   p.style.left = r.left + 'px'; p.style.top = r.top + 'px'; p.style.width = r.width + 'px'; p.style.height = r.height + 'px';
 }
 function playMini(x) {
   const queue = view.filter(v => v.kind === 'live'); P.queue = queue; P.qi = Math.max(0, queue.indexOf(x)); P.mini = true;
+  if (useExo()) {
+    $('#player').hidden = true;
+    loadItem(x); updateSide(x);
+    return;
+  }
   const p = $('#player'); p.hidden = false; p.classList.add('mini'); p.classList.remove('idle'); placeMini();
   V.style.objectFit = 'contain'; loadItem(x); updateSide(x);
 }
@@ -498,6 +517,11 @@ function activateLive(x, full) {
 }
 function goFull() {
   if (!P.mini) return; P.mini = false; P.returnMini = true;
+  if (P.exoActive && hasExo) {
+    Capacitor.Plugins.OGNative.exoSetFullscreen({ full: true }).catch(() => { });
+    acquireWake();
+    return;
+  }
   const p = $('#player'); p.classList.remove('mini'); p.style.cssText = ''; document.body.style.overflow = 'hidden';
   try { history.pushState({ p: 1 }, ''); } catch { }
   V.style.objectFit = S.aspect; $('#paspect').textContent = ASPECT_BTN[S.aspect] || 'Tam';
@@ -577,7 +601,7 @@ function renderHome() {
   if (S.skin !== 'classic') { skinHome(h, name); if (fk) { const b = [...h.querySelectorAll('[data-tab],[data-q],[data-h]')].find(x => (x.dataset.tab || x.dataset.q || (x.dataset.h ? 'h' + x.dataset.h : '')) === fk); b && b.focus({ preventScroll: true }); } tickClock(); return; }
   h.innerHTML = `<div class="hhead"><div class="brand">${logoSvg(54)}<div><div class="bn">OG <b>PLAYER</b></div><button class="bs" data-act="plchoose">${esc(name)} ▾</button></div></div><div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>
   <div class="hcards">${card('live', 'CANLI TV', data.live.length, 'kanal', IC.live, data.live, 'tvs')}${card('movie', 'FİLMLER', data.movie.length, 'film', IC.movie, data.movie, 'pos')}${card('series', 'DİZİLER', data.series.length, 'dizi', IC.series, data.series, 'pos')}</div>
-  <div class="hquick">${[['search', 'Ara', IC.search], ['fav', 'Favoriler', IC.fav], ['hist', 'Geçmiş', IC.hist], ['upd', 'Güncelle', IC.dl], ['set', 'Ayarlar', IC.set], ['lists', 'Listeler', IC.list]].map(([q, n, ic]) => `<button class="hq" data-q="${q}">${svg(ic)}<span>${n}</span></button>`).join('')}</div>
+  <div class="hquick">${[['search', 'Ara', IC.search], ['fav', 'Favoriler', IC.fav], ['hist', 'Geçmiş', IC.hist], ['upd', 'Listeleri yenile', IC.dl], ['appupd', 'Güncel mi?', IC.refresh], ['set', 'Ayarlar', IC.set], ['lists', 'Listeler', IC.list]].map(([q, n, ic]) => `<button class="hq" data-q="${q}">${svg(ic)}<span>${n}</span></button>`).join('')}</div>
   <div class="hfoot">${footHtml()}</div>`;
   if (fk) { const b = [...h.querySelectorAll('[data-tab],[data-q]')].find(x => (x.dataset.tab || x.dataset.q) === fk); b && b.focus({ preventScroll: true }); }
   tickClock();
@@ -595,7 +619,7 @@ function homeClick(e) {
   if (t.dataset.act === 'plchoose') return openPlChooser();
   const q = t.dataset.q;
   if (q === 'search' || q === 'fav' || q === 'hist') setTab(q);
-  else if (q === 'set') openSettings(); else if (q === 'lists') openLists(); else if (q === 'upd') updateAll();
+  else if (q === 'set') openSettings(); else if (q === 'lists') openLists(); else if (q === 'upd') updateAll(); else if (q === 'appupd') otaCheck(true);
 }
 function openPlChooser() {
   openModal(`<h2>Liste seç<button class="ib" data-act="close">${svg(IC.close)}</button></h2>` + [['all', 'Tüm listeler'], ...playlists.map(p => [p.id, p.name])].map(([id, n]) => `<button class="pli" data-pl="${id}" style="width:100%;text-align:left;color:inherit"><div class="meta"><div class="nm">${esc(n)}</div></div>${activePid === id ? '<b style="color:var(--ac)">✓</b>' : ''}</button>`).join(''));
@@ -646,7 +670,7 @@ async function openShow(sh) {
 }
 
 /* ============ pencereler ============ */
-function openModal(html) { $('#sheet').innerHTML = html; $('#sheet').onclick = null; $('#sheet').onchange = null; $('#modal').hidden = false; }
+function openModal(html) { if (P.mini && P.exoActive) stopMini(); $('#sheet').innerHTML = html; $('#sheet').onclick = null; $('#sheet').onchange = null; $('#modal').hidden = false; }
 function closeModal() { $('#modal').hidden = true; $('#sheet').innerHTML = ''; }
 function openLists() {
   openModal(`<h2>Listelerim<button class="ib" data-act="close">${svg(IC.close)}</button></h2>
@@ -667,7 +691,7 @@ function openSettings() {
   <div class="fld"><label>Tasarım</label>${sel('s_skin', S.skin, [['v28', 'V28 · Sinema sahnesi (önerilen)'], ['classic', 'Klasik'], ['v13', 'V13 · Gün batımı sineması'], ['v15', 'V15 · Neon gece']])}</div>
   <div class="fld"><label>Animasyonlar</label>${sel('s_fx', S.fx, [['on', 'Açık'], ['off', 'Kapalı (zayıf cihazlar için)']])}</div>
   <div class="fld"><label>Tema</label>${sel('s_theme', S.theme, [['dark', 'Koyu'], ['light', 'Açık'], ['auto', 'Sistemi izle']])}</div>
-  <div class="fld"><label>Oynatıcı motoru</label>${sel('s_engine', S.engine, [['auto', 'Otomatik (önerilen)'], ['hls', 'hls.js (kalite/ses seçimi)'], ['native', 'Yerel oynatıcı'], ['mpegts', 'MPEG-TS (.ts yayınlar)']])}</div>
+  <div class="fld"><label>Oynatıcı motoru</label>${sel('s_engine', S.engine, [['auto', hasExo ? 'Otomatik (Donanım ExoPlayer)' : 'Otomatik (önerilen)'], ...(hasExo ? [['exo', 'ExoPlayer (Donanım — donmasız)']] : []), ['hls', 'hls.js (kalite/ses seçimi)'], ['native', 'Yerel WebView'], ['mpegts', 'MPEG-TS (.ts yayınlar)']])}</div>
   <div class="fld"><label>Tampon süresi (donma önleyici)</label>${sel('s_buf', S.buf, [['high', 'Yüksek — Donma önleyici (önerilen)'], ['norm', 'Normal'], ['low', 'Düşük gecikme']])}</div>
   <div class="fld"><label>Xtream canlı yayın biçimi</label>${sel('s_xfmt', S.xfmt, [['m3u8', 'm3u8 (HLS)'], ['ts', 'ts (MPEG-TS)']])}</div>
   <div class="fld"><label>Varsayılan görüntü oranı</label>${sel('s_aspect', S.aspect, [['fill', 'Tam ekran (ekranı kapla)'], ['cover', 'Doldur (orantılı kırp)'], ['contain', '16:9 (sığdır)']])}</div>
@@ -775,13 +799,18 @@ https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlaze
 
 /* ============ oynatıcı ============ */
 const V = $('#vid');
-const P = { mini: false, returnMini: false, fs: false, dw: 0, item: null, queue: [], qi: 0, hls: null, mp: null, order: [], ei: 0, live: false, playing: false, wd: 0, idle: 0, sleep: 0, sleepT: 0, lastSave: 0, wl: null, netRetry: 0, mediaRetry: 0, retryT: 0, started: false };
+const P = { mini: false, returnMini: false, fs: false, exoActive: false, dw: 0, item: null, queue: [], qi: 0, hls: null, mp: null, order: [], ei: 0, live: false, playing: false, wd: 0, idle: 0, sleep: 0, sleepT: 0, lastSave: 0, wl: null, netRetry: 0, mediaRetry: 0, retryT: 0, started: false };
 const urlOf = it => fixHost(it, it.xl ? it.u + '.' + S.xfmt : it.u);
 const extOf = u => { const m = /\.(m3u8|ts|mp4|mkv|avi|mov|webm|m4v|flv)(?:\?|#|$)/i.exec(u.split('?')[0] + (u.includes('?') ? '?' : '')); return m ? m[1].toLowerCase() : ''; };
 const hasNativeFs = () => !!(window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.OGNative);
 function openPlayer(item, queue, qi) {
   P.mini = false; P.returnMini = false; $('#player').classList.remove('mini'); $('#player').style.cssText = '';
   P.queue = queue && queue.length ? queue : [item]; P.qi = Math.max(0, qi);
+  if (useExo()) {
+    $('#player').hidden = true;
+    acquireWake(); loadItem(item);
+    return;
+  }
   if ($('#player').hidden) { try { history.pushState({ p: 1 }, ''); } catch { } }
   $('#player').hidden = false; document.body.style.overflow = 'hidden';
   if (S.fsOpen && (hasNativeFs() || matchMedia('(pointer:coarse)').matches)) enterFs();
@@ -800,13 +829,32 @@ function exitFs() {
 }
 async function acquireWake() { try { const K = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.KeepAwake; if (K) K.keepAwake(); else if ('wakeLock' in navigator) P.wl = await navigator.wakeLock.request('screen'); } catch { } }
 function loadItem(item) {
-  stopEngine(); saveProgress(true);
+  const keepExo = useExo();
+  if (!keepExo) stopEngine();
+  else { clearTimeout(P.wd); clearTimeout(P.retryT); clearTimeout(P.healT); }
+  saveProgress(true);
   P.item = item; P.live = item.kind === 'live'; P.playing = false; P.started = false; P.netRetry = 0; P.mediaRetry = 0; P.mpRetry = 0; P.healed = false;
   $('#ptitle').textContent = item.n; hideErr(); buf(true);
   $('#pseekrow').hidden = P.live; $('#plive').hidden = !P.live; $('#pm10').style.visibility = $('#pp10').style.visibility = P.live ? 'hidden' : '';
   const multi = P.queue.length > 1; $('#pprev').style.visibility = $('#pnext').style.visibility = multi ? '' : 'hidden';
   updSub(); setMediaSession(); recUi();
-  const url = urlOf(item), ext = extOf(url), pref = S.engine;
+  const url = urlOf(item);
+  if (keepExo) {
+    P.exoActive = true; P.engine = 'exo';
+    const nn = item.kind === 'live' ? nowNext(item) : null;
+    const sub = nn ? `${hm(nn.cur[0])}–${hm(nn.cur[1])}  ${nn.cur[2]}` + (nn.next ? `  ›  ${nn.next[2]}` : '') : (item.g || '');
+    const pr = !P.live ? prog[item.k] : null;
+    const resumeSec = (pr && pr.d && pr.t > 10 && pr.t / pr.d < 0.95) ? Math.floor(pr.t) : 0;
+    const b = P.mini ? slotBounds() : { left: 0, top: 0, width: 0, height: 0, vw: innerWidth, vh: innerHeight };
+    Capacitor.Plugins.OGNative.exoPlay({
+      url, title: item.n || '', subtitle: sub, live: P.live, full: !P.mini,
+      aspect: S.aspect, buf: S.buf, resumeSec,
+      left: b.left, top: b.top, width: b.width, height: b.height, vw: b.vw, vh: b.vh
+    }).catch(() => { });
+    if (item.pid) { clearTimeout(P.healT); P.healT = setTimeout(() => { if (P.item === item && !P.playing && !P.healed) tryHeal(null, true); }, 8000); }
+    return;
+  }
+  const ext = extOf(url), pref = S.engine;
   const isAndroid = /android/i.test(navigator.userAgent);
   const nat = !isAndroid && !!V.canPlayType('application/vnd.apple.mpegurl') && /^((?!chrome|android|electron).)*safari/i.test(navigator.userAgent);
   let order;
@@ -822,6 +870,7 @@ function loadItem(item) {
 }
 function stopEngine() {
   clearTimeout(P.wd); clearTimeout(P.retryT); clearTimeout(P.healT);
+  if (P.exoActive) { P.exoActive = false; try { Capacitor.Plugins.OGNative.exoStop().catch(() => { }); } catch { } }
   if (P.hls) { try { P.hls.destroy(); } catch { } P.hls = null; }
   if (P.mp) { try { P.mp.pause(); P.mp.unload(); P.mp.detachMediaElement(); P.mp.destroy(); } catch { } P.mp = null; }
   try { V.pause(); V.removeAttribute('src'); V.load(); } catch { }
@@ -957,9 +1006,29 @@ function step(d) {
   const x = P.item, i = view.indexOf(x); if (i >= 0 && tab === 'live') li = i; if (!$('#side').hidden) updateSide(x);
 }
 function closePlayer() { if (history.state && history.state.p) history.back(); else doClose(); }
+function saveExoProgress(pos, dur) {
+  const it = P.item; if (!it || P.live || !isFinite(dur) || dur < 30) return;
+  if (pos < 5 && !prog[it.k]) return;
+  prog[it.k] = { t: pos, d: dur, ts: Date.now(), n: it.n, u: it.u, l: it.l || '', kind: it.kind, pid: it.pid };
+  const ks = Object.keys(prog); if (ks.length > 600) ks.sort((a, b) => prog[a].ts - prog[b].ts).slice(0, ks.length - 500).forEach(k => delete prog[k]);
+  LS.set('pg', prog);
+}
 function doClose() {
   saveProgress(true); clearTimeout(P.sleepT); P.sleep = 0; $('#pmenu').hidden = true; document.body.style.overflow = '';
-  try { P.wl && P.wl.release(); const K = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.KeepAwake; if (K) K.allowSleep(); } catch { } P.wl = null; exitFs();
+  try { P.wl && P.wl.release(); const K = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.KeepAwake; if (K) K.allowSleep(); } catch { } P.wl = null;
+  if (P.exoActive) {
+    if (P.returnMini && P.item && P.item.kind === 'live' && tab === 'live' && isWide()) {
+      P.returnMini = false; P.mini = true;
+      Capacitor.Plugins.OGNative.exoSetFullscreen({ full: false }).catch(() => { });
+      placeMini();
+      const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();
+      zone = 'list'; const ix = view.indexOf(P.item); if (ix >= 0) li = ix; ensureVisible(); paint(true); updateSide(P.item);
+      return;
+    }
+    stopEngine(); P.mini = false; P.returnMini = false; P.item = null; renderCats(); paint(true);
+    return;
+  }
+  exitFs();
   if (P.returnMini && P.item && P.item.kind === 'live' && tab === 'live' && isWide()) {
     P.returnMini = false; P.mini = true; const p = $('#player'); p.classList.add('mini'); p.classList.remove('idle'); placeMini(); V.style.objectFit = 'contain';
     const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();
@@ -1059,7 +1128,7 @@ function openPMenu(only) {
     h += `<h4>Görüntü Oranı</h4><div class="chips">${[['fill', 'Tam ekran'], ['cover', 'Doldur'], ['contain', '16:9']].map(([k, n]) => ch('ar', k, n, S.aspect === k)).join('')}</div>`;
     h += `<h4>Tampon (Donma Önleyici)</h4><div class="chips">${[['high', 'Yüksek (Donma önleyici)'], ['norm', 'Normal'], ['low', 'Düşük gecikme']].map(([k, n]) => ch('b', k, n, S.buf === k)).join('')}</div>`;
     if (P.item && P.item.xl) h += `<h4>Xtream Yayın Biçimi</h4><div class="chips">${[['m3u8', 'HLS (.m3u8)'], ['ts', 'MPEG-TS (.ts)']].map(([k, n]) => ch('xf', k, n, S.xfmt === k)).join('')}</div>`;
-    h += `<h4>Motor</h4><div class="chips">${[['auto', 'Otomatik'], ['hls', 'hls.js'], ['native', 'Yerel'], ['mpegts', 'MPEG-TS']].map(([k, n]) => ch('e', k, n, S.engine === k)).join('')}</div>`;
+    h += `<h4>Motor</h4><div class="chips">${[['auto', 'Otomatik'], ...(hasExo ? [['exo', 'ExoPlayer']] : []), ['hls', 'hls.js'], ['native', 'Yerel'], ['mpegts', 'MPEG-TS']].map(([k, n]) => ch('e', k, n, S.engine === k)).join('')}</div>`;
   }
   if (only !== 'rec') h += `<h4>Uyku zamanlayıcı ${P.sleep ? '· ' + hm(P.sleep) + ' ’te kapanır' : ''}</h4><div class="chips">${[[0, 'Kapalı'], [15, '15 dk'], [30, '30 dk'], [45, '45 dk'], [60, '1 sa'], [90, '1,5 sa'], [120, '2 sa']].map(([k, n]) => ch('z', k, n, (k === 0 && !P.sleep))).join('')}</div>`;
   const ae = document.activeElement, fk = ae && ae.closest && ae.closest('#pmenu') ? ae.dataset.g + '|' + ae.dataset.v : null;
@@ -1112,6 +1181,7 @@ function navKey(e, roots) {
 function handleBack() {
   if (!$('#welcome').hidden) { if (playlists.length) { hideLogin(); return true; } return false; }
   if (!$('#modal').hidden) { closeModal(); return true; }
+  if (P.exoActive && !P.mini) { doClose(); return true; }
   if (!$('#player').hidden && !P.mini) { closePlayer(); return true; }
   if (tab === 'home') return false;
   if (zone === 'list' && !NOCAT.includes(tab)) { focusCat(); return true; }
@@ -1278,7 +1348,7 @@ function skinHome28(h, name) {
   }
   h.innerHTML = wall + `<div class="v8"><div class="v8t"><div class="v8lg">${logoSvg(54)}<span class="v8bn">OG <b>PLAYER</b></span></div><button class="v8pf" data-act="plchoose"><i>${esc((name || '?').trim().charAt(0).toUpperCase())}</i>${esc(name)} ▾</button><span class="v8sp"></span>${st ? `<span class="v8st"><i class="${stOk ? '' : 'bad'}"></i>${esc(st)}</span>` : ''}<div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>
   <div class="v8cs"><div class="v8bm"></div><i class="v8s s1"></i><i class="v8s s2"></i><i class="v8s s3"></i>${card('live', 'Canlı TV', 'TÜM KANALLAR', data.live.length, 'kanal', liveSub, true)}${card('movie', 'Filmler', 'FİLMLER', data.movie.length, 'film', movieSub, false)}${card('series', 'Diziler', 'DİZİLER', data.series.length, 'dizi', seriesSub, false)}</div>
-  <div class="v8d">${dk('search', 'Ara', 'Kanal, film, dizi', '#3B82F6,#1D4ED8', IC.search)}${dk('fav', 'Favoriler', favs.size + ' öğe', '#FBA31A,#E8590C', IC.fav)}${dk('hist', 'Geçmiş', histN ? histN + ' kayıt' : 'Son izlenenler', '#A855F7,#6D28D9', IC.hist)}${dk('upd', 'Güncelle', upd, '#10C98F,#0B8A62', IC.dl)}${dk('set', 'Ayarlar', 'Görünüm, oynatıcı', '#64748B,#334155', IC.set)}${dk('lists', 'Listeler', playlists.length + ' liste', '#F43F5E,#BE123C', IC.list)}</div>
+  <div class="v8d">${dk('search', 'Ara', 'Kanal, film, dizi', '#3B82F6,#1D4ED8', IC.search)}${dk('fav', 'Favoriler', favs.size + ' öğe', '#FBA31A,#E8590C', IC.fav)}${dk('hist', 'Geçmiş', histN ? histN + ' kayıt' : 'Son izlenenler', '#A855F7,#6D28D9', IC.hist)}${dk('upd', 'Liste yenile', upd, '#10C98F,#0B8A62', IC.dl)}${dk('appupd', 'Güncel mi?', 'v' + APP_VER, '#06B6D4,#0284C7', IC.refresh)}${dk('set', 'Ayarlar', 'Görünüm, oynatıcı', '#64748B,#334155', IC.set)}${dk('lists', 'Listeler', playlists.length + ' liste', '#F43F5E,#BE123C', IC.list)}</div>
   <div class="v8f">${footHtml()}</div></div>`;
 }
 function skinHome(h, name) {
@@ -1319,7 +1389,7 @@ function skinHome(h, name) {
   const row = (title, badge, html, more) => html ? `<section class="sk-sec"><h3>${badge ? `<span class="sk-live">● CANLI</span>` : ''}${title}${more ? `<a data-tab="${more}" tabindex="-1">Hepsini gör ›</a>` : ''}</h3><div class="sk-row">${html}</div></section>` : '';
   h.innerHTML = `<div class="hhead"><div class="brand">${logoSvg(54)}<div><div class="bn">OG <b>PLAYER</b></div><button class="bs" data-act="plchoose">${esc(name)} ▾</button></div></div><div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>` + hero +
     row('Şimdi ekranlarda', true, liveCards, 'live') + row('Kaldığın yerden devam et', false, contCards) + (v13 ? row('Bu hafta ilk 10', false, top10) : '') + row('Filmler', false, mv.map(pc).join(''), 'movie') + row('Diziler', false, sr.map(pc).join(''), 'series') +
-    `<div class="hquick">${[['search', 'Ara', IC.search], ['fav', 'Favoriler', IC.fav], ['hist', 'Geçmiş', IC.hist], ['upd', 'Güncelle', IC.dl], ['set', 'Ayarlar', IC.set], ['lists', 'Listeler', IC.list]].map(([q, n, ic]) => `<button class="hq" data-q="${q}">${svg(ic)}<span>${n}</span></button>`).join('')}</div><div class="hfoot">${footHtml()}</div>`;
+    `<div class="hquick">${[['search', 'Ara', IC.search], ['fav', 'Favoriler', IC.fav], ['hist', 'Geçmiş', IC.hist], ['upd', 'Liste yenile', IC.dl], ['appupd', 'Güncel mi?', IC.refresh], ['set', 'Ayarlar', IC.set], ['lists', 'Listeler', IC.list]].map(([q, n, ic]) => `<button class="hq" data-q="${q}">${svg(ic)}<span>${n}</span></button>`).join('')}</div><div class="hfoot">${footHtml()}</div>`;
 }
 
 /* ============ otomatik güncelleme (GitHub: 10UR66/og-player → ota/) ============ */
@@ -1366,7 +1436,31 @@ setTimeout(() => { try { localStorage.setItem('og.ota.n', '0'); if (!window.__og
 if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() => otaCheck(false), 6 * 3600 * 1000); }
 (async function init() {
   applyTheme(); applySkin(); renderNav(); renderPlSel();
-  try { if (hasNativeFs() && Capacitor.Plugins.OGNative.getProxy) { const r = await Capacitor.Plugins.OGNative.getProxy(); nativeProxy = (r && r.base) || ''; } } catch { }
+  try {
+    if (hasNativeFs() && Capacitor.Plugins.OGNative.getProxy) {
+      const r = await Capacitor.Plugins.OGNative.getProxy();
+      nativeProxy = (r && r.base) || '';
+      hasExo = !!(r && r.exo);
+      if (hasExo && Capacitor.Plugins.OGNative.addListener) {
+        Capacitor.Plugins.OGNative.addListener('exoEvent', ev => {
+          if (!ev || !ev.type) return;
+          if (ev.type === 'ready') { P.playing = true; P.started = true; clearTimeout(P.healT); }
+          else if (ev.type === 'progress') { saveExoProgress(ev.pos, ev.dur); }
+          else if (ev.type === 'close') { if (ev.dur > 30) saveExoProgress(ev.pos, ev.dur); doClose(); }
+          else if (ev.type === 'step') { step(ev.d || 1); }
+          else if (ev.type === 'goFull') { goFull(); }
+          else if (ev.type === 'aspect' && ev.aspect) { S.aspect = ev.aspect; saveSt(); }
+          else if (ev.type === 'fav' && P.item) { toggleFav(P.item); toast(favs.has(P.item.k) ? 'Favorilere eklendi' : 'Favorilerden çıkarıldı', 1600); }
+          else if (ev.type === 'ended') {
+            if (ev.dur > 30) saveExoProgress(ev.pos, ev.dur);
+            if (P.item && P.item.kind === 'series' && P.qi < P.queue.length - 1) { toast('Sonraki bölüm başlıyor…'); setTimeout(() => step(1), 1200); }
+          } else if (ev.type === 'error') {
+            if (P.item && P.item.pid && !P.healed) tryHeal(ev.message || 'Yayın açılamadı', false);
+          }
+        });
+      }
+    }
+  } catch { }
   for (const p of playlists) { const d = await idb.get('pl:' + p.id); if (d) store[p.id] = d; }
   rebuild(); setTab('home');
   if (!playlists.length) showLogin(false);
