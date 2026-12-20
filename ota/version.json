@@ -1,0 +1,5 @@
+{
+  "ver": "1.6.1",
+  "native": "1.2.0",
+  "note": "OTA IndexedDB depolama, V28 afis duvari performans iyilestirmesi ve zamanlayici temizligi"
+}
