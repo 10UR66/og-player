@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Menu, shell } = require('electron');
 const path = require('path');
 const rec = require('./rec');
+const dl = require('./dl');
 
 // Yayınlar için otomatik oynatma izni
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -31,6 +32,6 @@ function createWindow() {
 const lock = app.requestSingleInstanceLock();
 if (!lock) app.quit();
 else {
-  app.whenReady().then(() => { rec.init(); createWindow(); });
+  app.whenReady().then(() => { rec.init(); dl.init(); createWindow(); });
   app.on('window-all-closed', () => app.quit());
 }
