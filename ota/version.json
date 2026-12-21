@@ -1,6 +1,6 @@
 {
-  "ver": "2.3.0",
-  "native": "2.3.0",
-  "apk": "https://github.com/10UR66/og-player/releases/download/v2.3.0/OG-Player-2.3.0.apk",
-  "note": "Sade şık ana ekran, tek tasarım, tam ekran kumanda buton gezintisi ve tek tuşla kanal favorileme"
+  "ver": "2.4.0",
+  "native": "2.4.0",
+  "apk": "https://github.com/10UR66/og-player/releases/download/v2.4.0/OG-Player-2.4.0.apk",
+  "note": "Telefonda 4K 50fps donanim HEVC kilidi (yazilim kodek kasilmasi giderildi) ve akilli FHD/HD yedekleme"
 }
