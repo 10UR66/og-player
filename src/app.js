@@ -79,7 +79,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.5.2';
+const APP_VER = '2.6.0';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -891,11 +891,16 @@ function loadItem(item) {
     if (!P.mini) document.body.classList.add('exofs');
     const nn = item.kind === 'live' ? nowNext(item) : null;
     const sub = nn ? `${hm(nn.cur[0])}–${hm(nn.cur[1])}  ${nn.cur[2]}` + (nn.next ? `  ›  ${nn.next[2]}` : '') : (item.g || '');
+    const epgCur = nn ? `${hm(nn.cur[0])} – ${hm(nn.cur[1])}  ${nn.cur[2]}` : '';
+    const epgNext = (nn && nn.next) ? `${hm(nn.next[0])} ${nn.next[2]}` : '';
+    const epgPct = nn ? Math.min(100, Math.max(1, Math.round((Date.now() - nn.cur[0]) / Math.max(1, nn.cur[1] - nn.cur[0]) * 100))) : 0;
+    const chNo = item.kind === 'live' ? String(item.no || (P.qi + 1)) : '';
     const pr = !P.live ? prog[item.k] : null;
     const resumeSec = (pr && pr.d && pr.t > 10 && pr.t / pr.d < 0.95) ? Math.floor(pr.t) : 0;
     const b = P.mini ? slotBounds() : { left: 0, top: 0, width: 0, height: 0, vw: innerWidth, vh: innerHeight };
     Capacitor.Plugins.OGNative.exoPlay({
-      url, altUrl: altUrlOf(item), title: item.n || '', sub, subtitle: sub, isLive: P.live, live: P.live, isFav: favs.has(item.k), mini: P.mini, full: !P.mini,
+      url, altUrl: altUrlOf(item), title: item.n || '', sub, subtitle: sub, chNo, epgCur, epgNext, epgPct,
+      isLive: P.live, live: P.live, isFav: favs.has(item.k), mini: P.mini, full: !P.mini,
       aspect: S.aspect, buf: S.buf, resumeSec,
       left: b.left, top: b.top, width: b.width, height: b.height, vw: b.vw, vh: b.vh
     }).catch(() => { });
