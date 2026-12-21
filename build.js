@@ -3,7 +3,7 @@ const fs = require('fs'), path = require('path');
 const r = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
 const safe = s => s.replace(/\/\/# sourceMappingURL=.*$/gm, '').replace(/<\/script/gi, '<\\/script');
 const pkg = JSON.parse(r('package.json'));
-const ver = pkg.version || '2.5.1';
+const ver = pkg.version || '2.5.2';
 const otaBoot = `window.OG_BUILT='${ver}';(function(){try{if(window.__ogOta)return;var L=localStorage,v=L.getItem('og.ota.v');if(!v)return;
 function c(a,b){a=a.split('.');b=b.split('.');for(var i=0;i<3;i++){var d=(+a[i]||0)-(+b[i]||0);if(d)return d}return 0}
 function drop(){L.removeItem('og.ota.v');L.removeItem('og.ota.h');L.removeItem('og.ota.n')}
@@ -28,8 +28,8 @@ fs.mkdirSync(path.join(__dirname, 'ota'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, 'ota/app.html'), html);
 fs.writeFileSync(path.join(__dirname, 'ota/version.json'), JSON.stringify({
   ver,
-  native: '2.5.0',
-  apk: `https://github.com/10UR66/og-player/releases/download/v2.5.0/OG-Player-2.5.0.apk`,
-  note: 'Ekran altinda canli % / MB indirme cubugu ve dizi bolumlerinde anlik yuzde gostergesi'
+  native: '2.5.2',
+  apk: `https://github.com/10UR66/og-player/releases/download/v${ver}/OG-Player-${ver}.apk`,
+  note: 'Guncelleme cubugu tus/dokunma duzeltmesi + canli % / MB indirme cubugu'
 }, null, 2) + '\n');
 console.log('dist/index.html & ota/app.html', (html.length / 1024).toFixed(0) + ' KB (v' + ver + ')');
