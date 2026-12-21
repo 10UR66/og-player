@@ -1,6 +1,6 @@
 {
-  "ver": "2.5.1",
-  "native": "2.5.0",
-  "apk": "https://github.com/10UR66/og-player/releases/download/v2.5.0/OG-Player-2.5.0.apk",
-  "note": "Ekran altinda canli % / MB indirme cubugu ve dizi bolumlerinde anlik yuzde gostergesi"
+  "ver": "2.5.2",
+  "native": "2.5.2",
+  "apk": "https://github.com/10UR66/og-player/releases/download/v2.5.2/OG-Player-2.5.2.apk",
+  "note": "Guncelleme cubugu tus/dokunma duzeltmesi + canli % / MB indirme cubugu"
 }

@@ -500,7 +500,7 @@ html[data-skin]:not([data-skin=classic]) #welcome{background:radial-gradient(120
  #welcome .seg{margin:4px 0}#welcome .seg button{padding:6px}
 }
 
-#otabar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:90;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:center;max-width:min(94vw,760px);padding:14px 18px;border-radius:20px;background:rgba(16,14,42,.96);border:2px solid rgba(96,165,250,.55);box-shadow:0 14px 44px rgba(0,0,0,.7);color:#fff;font-size:15px}
+#otabar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:250;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:center;max-width:min(94vw,760px);padding:14px 18px;border-radius:20px;background:rgba(16,14,42,.98);border:2px solid rgba(96,165,250,.65);box-shadow:0 14px 44px rgba(0,0,0,.78);color:#fff;font-size:15px}
 #otabar[hidden]{display:none}#otabar b{color:#93C5FD}
 #otabar .btn{height:42px;padding:0 20px;font-weight:700}
 #otabar .btn:focus-visible{outline:3px solid #fff;outline-offset:2px;box-shadow:0 0 0 6px rgba(59,130,246,.7);transform:scale(1.04)}
@@ -599,7 +599,7 @@ body.wide .card .ct{font-size:12px;margin-top:5px;line-height:1.25}
 <div id="dlbar" hidden></div>
 <div id="otabar" hidden></div>
 
-<script>window.OG_BUILT='2.5.1';(function(){try{if(window.__ogOta)return;var L=localStorage,v=L.getItem('og.ota.v');if(!v)return;
+<script>window.OG_BUILT='2.5.2';(function(){try{if(window.__ogOta)return;var L=localStorage,v=L.getItem('og.ota.v');if(!v)return;
 function c(a,b){a=a.split('.');b=b.split('.');for(var i=0;i<3;i++){var d=(+a[i]||0)-(+b[i]||0);if(d)return d}return 0}
 function drop(){L.removeItem('og.ota.v');L.removeItem('og.ota.h');L.removeItem('og.ota.n')}
 if(c(v,OG_BUILT)<=0){drop();return}
@@ -699,7 +699,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.5.1';
+const APP_VER = '2.5.2';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -1929,9 +1929,24 @@ function playerKey(e) {
   else if (k === 'f' || k === 'F') $('#pfs').click(); else if (k === 'm') V.muted = !V.muted;
   else if (k === 'MediaFastForward') seekBy(30); else if (k === 'MediaRewind') seekBy(-30);
 }
+function otaKey(e) {
+  const k = e.key, kc = e.keyCode, el = document.activeElement, b = $('#otabar');
+  if (k === 'Escape' || k === 'BrowserBack' || k === 'Backspace') { e.preventDefault(); b.hidden = true; return; }
+  if (ARROWS.includes(k)) {
+    if (!el || !b.contains(el)) { const f = b.querySelector('.btn'); if (f) { e.preventDefault(); f.focus(); } return; }
+    navKey(e, [b]);
+    return;
+  }
+  if (k === 'Enter' || k === ' ' || kc === 23 || kc === 66) {
+    e.preventDefault();
+    const tgt = (el && b.contains(el)) ? el : b.querySelector('.btn');
+    if (tgt) tgt.click();
+  }
+}
 document.addEventListener('keydown', e => {
   kbd = true;
   if (!$('#player').hidden && !P.mini) return playerKey(e);
+  if (!$('#otabar').hidden) return otaKey(e);
   const k = e.key;
   if (!$('#welcome').hidden) { if (ARROWS.includes(k)) navKey(e, [$('#welcome')]); else if (k === 'Escape') handleBack(); return; }
   if (!$('#modal').hidden) { if (k === 'Escape') closeModal(); else if (ARROWS.includes(k)) navKey(e, [$('#sheet')]); return; }
@@ -2085,17 +2100,31 @@ const OTA_BASE = 'https://raw.githubusercontent.com/10UR66/og-player/main/ota/';
 const REL_URL = 'https://github.com/10UR66/og-player/releases/latest';
 const cmpVer = (a, b) => { a = String(a).split('.'); b = String(b).split('.'); for (let i = 0; i < 3; i++) { const d = (+a[i] || 0) - (+b[i] || 0); if (d) return d; } return 0; };
 let otaBusy = false, otaInfo = null;
+function runOtaAction(a) {
+  const b = $('#otabar');
+  if (b) b.hidden = true;
+  if (a === 'apply') otaApply();
+  else if (a === 'apk' && hasApkInstaller && otaInfo && otaInfo.apk) {
+    busy('Yeni sürüm indiriliyor…');
+    Capacitor.Plugins.OGNative.installApk({ url: otaInfo.apk }).catch(() => { busy(false); openExternal(REL_URL); });
+  } else if (a === 'open') {
+    openExternal((otaInfo && otaInfo.apk) || REL_URL);
+  }
+}
 function otaBar(kind, j) {
   const b = $('#otabar'); if (!b) return;
   otaInfo = j || null;
   if (kind === 'native') {
     const canAuto = hasApkInstaller && j && j.apk;
     b.innerHTML = canAuto
-      ? `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button class="btn" data-ota="apk">Hemen İndir ve Kur</button><button class="btn sec" data-ota="later">Sonra</button>`
-      : `<span>Yeni uygulama sürümü <b>v${esc(j.ver)}</b> çıktı. Kurulum dosyasını indirmen gerekiyor.</span><button class="btn" data-ota="open">İndirme sayfası</button><button class="btn sec" data-ota="later">Sonra</button>`;
+      ? `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button type="button" class="btn" data-ota="apk">Hemen İndir ve Kur</button><button type="button" class="btn sec" data-ota="later">Sonra</button>`
+      : `<span>Yeni uygulama sürümü <b>v${esc(j.ver)}</b> çıktı. Kurulum dosyasını indirmen gerekiyor.</span><button type="button" class="btn" data-ota="open">İndirme sayfası</button><button type="button" class="btn sec" data-ota="later">Sonra</button>`;
   } else {
-    b.innerHTML = `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button class="btn" data-ota="apply">Güncelle</button><button class="btn sec" data-ota="later">Sonra</button>`;
+    b.innerHTML = `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button type="button" class="btn" data-ota="apply">Güncelle</button><button type="button" class="btn sec" data-ota="later">Sonra</button>`;
   }
+  b.querySelectorAll('[data-ota]').forEach(btn => {
+    btn.onclick = ev => { ev.stopPropagation(); runOtaAction(btn.dataset.ota); };
+  });
   b.hidden = false;
   setTimeout(() => { const btn = b.querySelector('.btn'); if (btn) btn.focus({ preventScroll: true }); }, 40);
 }
