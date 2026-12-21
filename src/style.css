@@ -491,7 +491,7 @@ html[data-skin]:not([data-skin=classic]) #welcome{background:radial-gradient(120
  #welcome .seg{margin:4px 0}#welcome .seg button{padding:6px}
 }
 
-#otabar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:90;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:center;max-width:min(94vw,760px);padding:14px 18px;border-radius:20px;background:rgba(16,14,42,.96);border:2px solid rgba(96,165,250,.55);box-shadow:0 14px 44px rgba(0,0,0,.7);color:#fff;font-size:15px}
+#otabar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:250;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:center;max-width:min(94vw,760px);padding:14px 18px;border-radius:20px;background:rgba(16,14,42,.98);border:2px solid rgba(96,165,250,.65);box-shadow:0 14px 44px rgba(0,0,0,.78);color:#fff;font-size:15px}
 #otabar[hidden]{display:none}#otabar b{color:#93C5FD}
 #otabar .btn{height:42px;padding:0 20px;font-weight:700}
 #otabar .btn:focus-visible{outline:3px solid #fff;outline-offset:2px;box-shadow:0 0 0 6px rgba(59,130,246,.7);transform:scale(1.04)}

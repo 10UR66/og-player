@@ -79,7 +79,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.5.1';
+const APP_VER = '2.5.2';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -1309,9 +1309,24 @@ function playerKey(e) {
   else if (k === 'f' || k === 'F') $('#pfs').click(); else if (k === 'm') V.muted = !V.muted;
   else if (k === 'MediaFastForward') seekBy(30); else if (k === 'MediaRewind') seekBy(-30);
 }
+function otaKey(e) {
+  const k = e.key, kc = e.keyCode, el = document.activeElement, b = $('#otabar');
+  if (k === 'Escape' || k === 'BrowserBack' || k === 'Backspace') { e.preventDefault(); b.hidden = true; return; }
+  if (ARROWS.includes(k)) {
+    if (!el || !b.contains(el)) { const f = b.querySelector('.btn'); if (f) { e.preventDefault(); f.focus(); } return; }
+    navKey(e, [b]);
+    return;
+  }
+  if (k === 'Enter' || k === ' ' || kc === 23 || kc === 66) {
+    e.preventDefault();
+    const tgt = (el && b.contains(el)) ? el : b.querySelector('.btn');
+    if (tgt) tgt.click();
+  }
+}
 document.addEventListener('keydown', e => {
   kbd = true;
   if (!$('#player').hidden && !P.mini) return playerKey(e);
+  if (!$('#otabar').hidden) return otaKey(e);
   const k = e.key;
   if (!$('#welcome').hidden) { if (ARROWS.includes(k)) navKey(e, [$('#welcome')]); else if (k === 'Escape') handleBack(); return; }
   if (!$('#modal').hidden) { if (k === 'Escape') closeModal(); else if (ARROWS.includes(k)) navKey(e, [$('#sheet')]); return; }
@@ -1465,17 +1480,31 @@ const OTA_BASE = 'https://raw.githubusercontent.com/10UR66/og-player/main/ota/';
 const REL_URL = 'https://github.com/10UR66/og-player/releases/latest';
 const cmpVer = (a, b) => { a = String(a).split('.'); b = String(b).split('.'); for (let i = 0; i < 3; i++) { const d = (+a[i] || 0) - (+b[i] || 0); if (d) return d; } return 0; };
 let otaBusy = false, otaInfo = null;
+function runOtaAction(a) {
+  const b = $('#otabar');
+  if (b) b.hidden = true;
+  if (a === 'apply') otaApply();
+  else if (a === 'apk' && hasApkInstaller && otaInfo && otaInfo.apk) {
+    busy('Yeni sürüm indiriliyor…');
+    Capacitor.Plugins.OGNative.installApk({ url: otaInfo.apk }).catch(() => { busy(false); openExternal(REL_URL); });
+  } else if (a === 'open') {
+    openExternal((otaInfo && otaInfo.apk) || REL_URL);
+  }
+}
 function otaBar(kind, j) {
   const b = $('#otabar'); if (!b) return;
   otaInfo = j || null;
   if (kind === 'native') {
     const canAuto = hasApkInstaller && j && j.apk;
     b.innerHTML = canAuto
-      ? `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button class="btn" data-ota="apk">Hemen İndir ve Kur</button><button class="btn sec" data-ota="later">Sonra</button>`
-      : `<span>Yeni uygulama sürümü <b>v${esc(j.ver)}</b> çıktı. Kurulum dosyasını indirmen gerekiyor.</span><button class="btn" data-ota="open">İndirme sayfası</button><button class="btn sec" data-ota="later">Sonra</button>`;
+      ? `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button type="button" class="btn" data-ota="apk">Hemen İndir ve Kur</button><button type="button" class="btn sec" data-ota="later">Sonra</button>`
+      : `<span>Yeni uygulama sürümü <b>v${esc(j.ver)}</b> çıktı. Kurulum dosyasını indirmen gerekiyor.</span><button type="button" class="btn" data-ota="open">İndirme sayfası</button><button type="button" class="btn sec" data-ota="later">Sonra</button>`;
   } else {
-    b.innerHTML = `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button class="btn" data-ota="apply">Güncelle</button><button class="btn sec" data-ota="later">Sonra</button>`;
+    b.innerHTML = `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button type="button" class="btn" data-ota="apply">Güncelle</button><button type="button" class="btn sec" data-ota="later">Sonra</button>`;
   }
+  b.querySelectorAll('[data-ota]').forEach(btn => {
+    btn.onclick = ev => { ev.stopPropagation(); runOtaAction(btn.dataset.ota); };
+  });
   b.hidden = false;
   setTimeout(() => { const btn = b.querySelector('.btn'); if (btn) btn.focus({ preventScroll: true }); }, 40);
 }
