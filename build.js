@@ -21,6 +21,6 @@ fs.writeFileSync(path.join(__dirname, 'ota/version.json'), JSON.stringify({
   ver,
   native: nativeVer,
   apk: `https://github.com/10UR66/og-player/releases/download/v${nativeVer}/OG-Player-${nativeVer}.apk`,
-  note: 'Dizi/bolum Izle (Play) butonu kumanda odak ve guncelleme acilis duzeltmesi'
+  note: 'Dizi/film zaman cubugu (SeekBar) kumanda ve dokunmatik ileri/geri sarma duzeltmesi'
 }, null, 2) + '\n');
 console.log('dist/index.html & ota/app.html', (html.length / 1024).toFixed(0) + ' KB (v' + ver + ')');
