@@ -474,7 +474,7 @@ html[data-skin=v28] .v8c:focus-visible .v8in{border-color:#fff}
 #prec{color:#ff5a5a}#prec.on{background:#d32f2f;color:#fff;animation:recp 1.2s ease-in-out infinite}@keyframes recp{50%{opacity:.55}}#prec[hidden]{display:none}
 /* Tam ekran oynatıcı açıkken arkadaki arayüz çizilmesin ve animasyonlar dursun (donma/takılma önleyici) */
 body.exofs{background:#000!important}
-body.exofs #app,body.exofs #scene,body.exofs #otabar{display:none!important}
+body.exofs #app,body.exofs #scene,body.exofs #otabar,body.exofs #dlbar{display:none!important}
 html:has(#player:not([hidden]):not(.mini)) #app{visibility:hidden}
 html:has(#player:not([hidden]):not(.mini)) #app *,html:has(#player:not([hidden]):not(.mini)) #app *::before,html:has(#player:not([hidden]):not(.mini)) #app *::after{animation-play-state:paused!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 /* Giriş ekranı: arkadaki ana ekran görünmesin, seçili sekme yazısı okunsun, kısa (TV) ekranlara sığsın */
@@ -517,3 +517,11 @@ body.wide .card .ct{font-size:12px;margin-top:5px;line-height:1.25}
 .dli{display:flex;align-items:center;gap:10px;padding:10px;border-radius:14px;background:rgba(255,255,255,.05);border:1px solid var(--line);margin-bottom:8px;cursor:pointer}
 .dli:hover{background:rgba(255,255,255,.09)}
 .dli .lg{width:44px;height:60px;border-radius:8px;flex:none}
+#dlbar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:85;display:flex;align-items:center;gap:12px;width:min(94vw,640px);padding:10px 14px;border-radius:18px;background:rgba(12,18,46,.96);border:1.5px solid rgba(59,130,246,.55);box-shadow:0 12px 36px rgba(0,0,0,.65);color:#fff}
+#dlbar[hidden]{display:none}
+#dlbar .dlm{flex:1;min-width:0}
+#dlbar .dlt{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dlbar .dls{font-size:12px;color:#93C5FD;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dlbar .bar{margin-top:5px;height:5px;background:rgba(255,255,255,.14);border-radius:99px;overflow:hidden}
+#dlbar .bar i{display:block;height:100%;background:linear-gradient(90deg,#38BDF8,#2563EB)}
+#dlbar .btn{height:34px;padding:0 12px;font-size:12px;flex:none}

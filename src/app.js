@@ -79,7 +79,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.5.0';
+const APP_VER = '2.5.1';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -440,7 +440,7 @@ function rowHtml(x, i) {
 function dlBtnLabel(k) {
   if (isDl(k)) return '✓';
   const a = dlActive[k];
-  if (a) return a.status === 'queued' ? '⏳' : (a.pct >= 0 ? a.pct + '%' : '⬇');
+  if (a) return a.status === 'queued' ? '⏳' : (a.pct >= 0 ? a.pct + '%' : (a.mb > 0 ? Math.round(a.mb) + 'M' : '⬇'));
   return '⬇';
 }
 function cardHtml(x, i) {
@@ -692,7 +692,7 @@ async function openShow(sh) {
     <div class="chips">${seasons.map(s => `<button class="chip ${s === cs ? 'on' : ''}" data-season="${s}">${seasons.length === 1 && s === 1 ? 'Bölümler' : s + '. Sezon'}</button>`).join('')}</div>
     ${list.map((e, i) => {
       const pr = prog[e.k];
-      const dlH = hasOffline ? `<button class="epdl ${isDl(e.k) ? 'ok' : dlActive[e.k] ? 'act' : ''}" data-epdl="${i}" title="Çevrimdışı indir">${isDl(e.k) ? '✓ Hazır' : dlActive[e.k] ? dlBtnLabel(e.k) : '⬇ İndir'}</button>` : '';
+      const dlH = hasOffline ? `<button class="epdl ${isDl(e.k) ? 'ok' : dlActive[e.k] ? 'act' : ''}" data-epdl="${i}" data-epk="${esc(e.k)}" title="Çevrimdışı indir">${isDl(e.k) ? '✓ Hazır' : dlActive[e.k] ? dlBtnLabel(e.k) : '⬇ İndir'}</button>` : '';
       return `<div class="erow" data-ep="${i}"><div class="n">${e.e || i + 1}</div><div class="meta" style="flex:1;min-width:0"><div class="nm">${esc(e.n)}</div>${pr && pr.d ? `<div class="bar"><i style="width:${Math.min(100, pr.t / pr.d * 100)}%"></i></div>` : ''}</div>${dlH}${svg(IC.play)}</div>`;
     }).join('')}`;
     $('#sheet').onclick = ev => {
@@ -718,7 +718,7 @@ async function openShow(sh) {
 
 /* ============ pencereler ============ */
 function openModal(html) { if (P.mini && P.exoActive) stopMini(); $('#sheet').innerHTML = html; $('#sheet').onclick = null; $('#sheet').onchange = null; $('#modal').hidden = false; }
-function closeModal() { dlModalOpen = false; $('#modal').hidden = true; $('#sheet').innerHTML = ''; }
+function closeModal() { dlModalOpen = false; $('#modal').hidden = true; $('#sheet').innerHTML = ''; updateDlBar(); }
 function openLists() {
   openModal(`<h2>Listelerim<button class="ib" data-act="close">${svg(IC.close)}</button></h2>
   ${playlists.length ? playlists.map(p => `<div class="pli"><div class="meta"><div class="nm">${esc(p.name)}</div><div class="sub">${p.type === 'xtream' ? 'Xtream' : p.url ? 'M3U bağlantısı' : 'M3U dosyası'} · ${nf(p.count)} içerik · ${p.updated ? new Date(p.updated).toLocaleString('tr-TR') : '—'}</div></div><div class="acts"><button class="btn sec sm" data-rf="${p.id}">Yenile</button><button class="btn bad sm" data-rm="${p.id}">Sil</button></div></div>`).join('') : '<div class="sub">Henüz liste yok.</div>'}
@@ -1504,6 +1504,8 @@ async function otaApply() {
 }
 function openExternal(u) { try { const A = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App; if (A && A.openUrl) return A.openUrl({ url: u }); } catch { } window.open(u, '_blank'); }
 document.addEventListener('click', e => {
+  const db = e.target.closest && e.target.closest('[data-dlb]');
+  if (db) { if (db.dataset.dlb === 'open') openDownloads(); else if (db.dataset.dlb === 'can' && db.dataset.k) cancelDownload(db.dataset.k); return; }
   const t = e.target.closest && e.target.closest('[data-ota]'); if (!t) return; const a = t.dataset.ota;
   if (a === 'apply') otaApply();
   else if (a === 'apk' && hasApkInstaller && otaInfo && otaInfo.apk) {
@@ -1519,7 +1521,21 @@ if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() =
 let dlModalOpen = false;
 const fmtBytes = b => !b ? '0 MB' : b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
 const saveDl = () => LS.set('dl', dlMeta);
+function updateDlBar() {
+  const bar = $('#dlbar'); if (!bar) return;
+  const list = Object.values(dlActive);
+  if (!list.length || (dlModalOpen && !$('#modal').hidden)) { bar.hidden = true; return; }
+  const cur = list.find(x => x.status === 'downloading') || list[0];
+  const more = list.length > 1 ? ` (+${list.length - 1} sırada)` : '';
+  const st = cur.status === 'queued'
+    ? 'Sunucuya bağlanıyor / sırada…'
+    : (cur.pct >= 0 ? `%${cur.pct} · ${cur.mb} / ${cur.totalMb} MB` : `${cur.mb} MB indirildi…`);
+  const pct = cur.status === 'queued' ? 4 : (cur.pct >= 0 ? Math.max(3, cur.pct) : 30);
+  bar.innerHTML = `<div class="dlm"><div class="dlt">⬇ ${esc(cur.n)}${more}</div><div class="dls">${esc(st)}</div><div class="bar"><i style="width:${pct}%"></i></div></div><button class="btn sec" data-dlb="open">İndirilenler</button><button class="btn bad" data-dlb="can" data-k="${esc(cur.k)}">İptal</button>`;
+  bar.hidden = false;
+}
 function refreshDlUi() {
+  updateDlBar();
   if (tab === 'home') renderHome();
   else if (L.grid) paint(true);
   if (dlModalOpen && !$('#modal').hidden) openDownloads();
@@ -1582,30 +1598,40 @@ function onDlEvent(ev) {
   const k = findDlKeyById(ev.id);
   if (ev.type === 'dlProgress' && k && dlActive[k]) {
     Object.assign(dlActive[k], { status: ev.status || 'downloading', pct: ev.pct, mb: ev.mb || 0, totalMb: ev.totalMb || 0 });
+    updateDlBar();
     if (dlModalOpen && !$('#modal').hidden) openDownloads();
-    else if (L.grid) {
+    const epb = [...document.querySelectorAll('[data-epk]')].find(x => x.dataset.epk === k);
+    if (epb) { epb.classList.add('act'); epb.textContent = dlBtnLabel(k); }
+    if (L.grid) {
       const idx = view.findIndex(x => x.k === k);
-      if (idx >= 0) { const b = $(`#rows [data-dl="${idx}"]`); if (b) b.textContent = dlBtnLabel(k); }
+      if (idx >= 0) { const b = $(`#rows [data-dl="${idx}"]`); if (b) { b.classList.add('act'); b.textContent = dlBtnLabel(k); } }
     }
   } else if (ev.type === 'dlDone' && k) {
     const a = dlActive[k] || dlMeta[k] || { k, n: 'İndirilen video', l: '', g: '', kind: 'movie', pid: '' };
     dlMeta[k] = { k: a.k, n: a.n, l: a.l || '', g: a.g || '', kind: a.kind || 'movie', pid: a.pid || '', u: a.u || '', path: ev.path, sizeBytes: ev.sizeBytes || 0, ts: Date.now() };
     delete dlActive[k];
     saveDl();
+    const epb = [...document.querySelectorAll('[data-epk]')].find(x => x.dataset.epk === k);
+    if (epb) { epb.classList.remove('act'); epb.classList.add('ok'); epb.textContent = '✓ Hazır'; }
     syncOfflineDisk().then(refreshDlUi);
     toast('✓ İndirme tamamlandı (Çevrimdışı hazır): ' + dlMeta[k].n, 4500);
   } else if (ev.type === 'dlCanceled' && k) {
     delete dlActive[k];
+    const epb = [...document.querySelectorAll('[data-epk]')].find(x => x.dataset.epk === k);
+    if (epb) { epb.classList.remove('act', 'ok'); epb.textContent = '⬇ İndir'; }
     refreshDlUi();
   } else if (ev.type === 'dlError' && k) {
     const nm = dlActive[k] ? dlActive[k].n : '';
     delete dlActive[k];
+    const epb = [...document.querySelectorAll('[data-epk]')].find(x => x.dataset.epk === k);
+    if (epb) { epb.classList.remove('act', 'ok'); epb.textContent = '⬇ İndir'; }
     toast('İndirme başarısız' + (nm ? ' (' + nm + ')' : '') + ': ' + (ev.message || ''), 5000);
     refreshDlUi();
   }
 }
 function openDownloads() {
   dlModalOpen = true;
+  updateDlBar();
   const acts = Object.values(dlActive);
   const done = Object.values(dlMeta).sort((a, b) => (b.ts || 0) - (a.ts || 0));
   const totalBytes = done.reduce((s, x) => s + (x.sizeBytes || 0), 0);
