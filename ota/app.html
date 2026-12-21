@@ -514,6 +514,18 @@ body.wide .row .fv{width:30px;height:30px}
 body.wide .cat{padding:8px 10px;font-size:13px;border-radius:10px}
 body.wide .grow{gap:10px;padding:6px 12px}
 body.wide .card .ct{font-size:12px;margin-top:5px;line-height:1.25}
+/* Çevrimdışı indirme butonları ve İndirilenler kütüphanesi */
+.poster .dlb{position:absolute;top:7px;left:7px;min-width:30px;height:30px;padding:0 7px;border-radius:99px;border:1px solid rgba(255,255,255,.28);background:rgba(10,16,38,.82);color:#fff;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:2}
+.poster .dlb.act{background:#2563EB;border-color:#93C5FD}
+.poster .dlb.ok{background:#10B981;border-color:#6EE7B7}
+.epdl{flex:none;height:32px;padding:0 11px;border-radius:99px;border:1px solid rgba(255,255,255,.2);background:rgba(37,99,235,.28);color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:6px}
+.epdl.act{background:#2563EB;border-color:#93C5FD}
+.epdl.ok{background:#059669;border-color:#6EE7B7}
+.dlsum{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid var(--line);font-size:13px;color:var(--mut);margin-bottom:10px}
+.dlsum b{color:#fff}
+.dli{display:flex;align-items:center;gap:10px;padding:10px;border-radius:14px;background:rgba(255,255,255,.05);border:1px solid var(--line);margin-bottom:8px;cursor:pointer}
+.dli:hover{background:rgba(255,255,255,.09)}
+.dli .lg{width:44px;height:60px;border-radius:8px;flex:none}
 </style>
 </head>
 <body>
@@ -578,7 +590,7 @@ body.wide .card .ct{font-size:12px;margin-top:5px;line-height:1.25}
 <div id="toast" hidden></div>
 <div id="otabar" hidden></div>
 
-<script>window.OG_BUILT='2.4.0';(function(){try{if(window.__ogOta)return;var L=localStorage,v=L.getItem('og.ota.v');if(!v)return;
+<script>window.OG_BUILT='2.5.0';(function(){try{if(window.__ogOta)return;var L=localStorage,v=L.getItem('og.ota.v');if(!v)return;
 function c(a,b){a=a.split('.');b=b.split('.');for(var i=0;i<3;i++){var d=(+a[i]||0)-(+b[i]||0);if(d)return d}return 0}
 function drop(){L.removeItem('og.ota.v');L.removeItem('og.ota.h');L.removeItem('og.ota.n')}
 if(c(v,OG_BUILT)<=0){drop();return}
@@ -665,6 +677,12 @@ const ASPECT_TR = { fill: 'Tam ekran (ekranı kapla)', cover: 'Doldur (yakınla�
 let nativeProxy = '';
 let hasExo = false;
 let hasApkInstaller = false;
+let hasOffline = false;
+let dlFreeMb = 0;
+let dlMeta = LS.get('dl', {});
+const dlActive = {};
+const dlId = k => String(k || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+const isDl = k => !!(dlMeta[k] && dlMeta[k].path);
 const useExo = () => hasExo && (S.engine === 'auto' || S.engine === 'exo');
 let playlists = LS.get('pl', []);
 let activePid = LS.get('act', 'all');
@@ -672,7 +690,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.4.0';
+const APP_VER = '2.5.0';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -1030,11 +1048,18 @@ function rowHtml(x, i) {
   const no = x.kind === 'live' ? `<span class="no">${x.no || i + 1}</span>` : '';
   return `<div class="row${cls}" data-i="${i}"><div class="lg ${x.kind === 'live' ? 'lt' : ''}"><span>${esc((x.n || '?').trim().charAt(0).toUpperCase())}</span>${lg}</div><div class="meta"><div class="nm">${esc(x.n)}</div><div class="sub">${sub}</div>${bar}</div>${no}<button class="fv ${fv ? 'on' : ''}" data-fv="${i}" title="Favori">${svg(IC.fav)}</button></div>`;
 }
+function dlBtnLabel(k) {
+  if (isDl(k)) return '✓';
+  const a = dlActive[k];
+  if (a) return a.status === 'queued' ? '⏳' : (a.pct >= 0 ? a.pct + '%' : '⬇');
+  return '⬇';
+}
 function cardHtml(x, i) {
   const fv = favs.has(x.k), pr = prog[x.k], w = L.cardW;
   const bar = pr && pr.d ? `<div class="bar"><i style="width:${Math.min(100, pr.t / pr.d * 100)}%"></i></div>` : '';
   const img = x.l ? `<img src="${esc(x.l)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
-  return `<div class="card${zone === 'list' && i === li ? ' fcs' : ''}" data-i="${i}" style="width:${w}px"><div class="poster" style="height:${Math.round(w * 1.5)}px;background:hsl(${hue(x.n || '')} 38% 24%)"><span class="ph">${esc((x.n || '?').trim().charAt(0).toUpperCase())}</span>${img}<button class="fv ${fv ? 'on' : ''}" data-fv="${i}" title="Favori">${svg(IC.fav)}</button>${bar}</div><div class="ct">${esc(x.n)}</div></div>`;
+  const dlBtn = (hasOffline && x.kind === 'movie') ? `<button class="dlb ${isDl(x.k) ? 'ok' : dlActive[x.k] ? 'act' : ''}" data-dl="${i}" title="Çevrimdışı indir">${dlBtnLabel(x.k)}</button>` : '';
+  return `<div class="card${zone === 'list' && i === li ? ' fcs' : ''}" data-i="${i}" style="width:${w}px"><div class="poster" style="height:${Math.round(w * 1.5)}px;background:hsl(${hue(x.n || '')} 38% 24%)"><span class="ph">${esc((x.n || '?').trim().charAt(0).toUpperCase())}</span>${img}${dlBtn}<button class="fv ${fv ? 'on' : ''}" data-fv="${i}" title="Favori">${svg(IC.fav)}</button>${bar}</div><div class="ct">${esc(x.n)}</div></div>`;
 }
 function paint(force) {
   const sc = $('#list'), rows = $('#rows');
@@ -1237,6 +1262,7 @@ function homeClick(e) {
   if (t.dataset.act === 'plchoose') return openPlChooser();
   const q = t.dataset.q;
   if (q === 'search' || q === 'fav' || q === 'hist') setTab(q);
+  else if (q === 'dl') openDownloads();
   else if (q === 'set') openSettings(); else if (q === 'lists') openLists(); else if (q === 'upd') updateAll(); else if (q === 'appupd') otaCheck(true);
 }
 function openPlChooser() {
@@ -1275,8 +1301,22 @@ async function openShow(sh) {
     $('#sheet').innerHTML = `<h2>${esc(sh.n)}<button class="ib" data-act="close">${svg(IC.close)}</button></h2>
     <div class="shead"><div class="lg">${sh.l ? `<img src="${esc(sh.l)}" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</div><div><div class="sub">${esc(sh.g)} · ${eps.length} bölüm</div><button class="fv ${favs.has(sh.k) ? 'on' : ''}" data-act="sfav" style="width:auto;padding:0 10px;display:flex;gap:6px;align-items:center">${svg(IC.fav)} Favori</button></div></div>
     <div class="chips">${seasons.map(s => `<button class="chip ${s === cs ? 'on' : ''}" data-season="${s}">${seasons.length === 1 && s === 1 ? 'Bölümler' : s + '. Sezon'}</button>`).join('')}</div>
-    ${list.map((e, i) => { const pr = prog[e.k]; return `<div class="erow" data-ep="${i}"><div class="n">${e.e || i + 1}</div><div class="meta" style="flex:1;min-width:0"><div class="nm">${esc(e.n)}</div>${pr && pr.d ? `<div class="bar"><i style="width:${Math.min(100, pr.t / pr.d * 100)}%"></i></div>` : ''}</div>${svg(IC.play)}</div>`; }).join('')}`;
+    ${list.map((e, i) => {
+      const pr = prog[e.k];
+      const dlH = hasOffline ? `<button class="epdl ${isDl(e.k) ? 'ok' : dlActive[e.k] ? 'act' : ''}" data-epdl="${i}" title="Çevrimdışı indir">${isDl(e.k) ? '✓ Hazır' : dlActive[e.k] ? dlBtnLabel(e.k) : '⬇ İndir'}</button>` : '';
+      return `<div class="erow" data-ep="${i}"><div class="n">${e.e || i + 1}</div><div class="meta" style="flex:1;min-width:0"><div class="nm">${esc(e.n)}</div>${pr && pr.d ? `<div class="bar"><i style="width:${Math.min(100, pr.t / pr.d * 100)}%"></i></div>` : ''}</div>${dlH}${svg(IC.play)}</div>`;
+    }).join('')}`;
     $('#sheet').onclick = ev => {
+      const dlBtn = ev.target.closest('[data-epdl]');
+      if (dlBtn) {
+        ev.stopPropagation();
+        const l = eps.filter(e => e.s === cs), ep = l[+dlBtn.dataset.epdl];
+        if (!ep) return;
+        if (isDl(ep.k)) openDownloads();
+        else if (dlActive[ep.k]) { cancelDownload(ep.k); draw(); }
+        else { startDownload(ep); draw(); }
+        return;
+      }
       const t = ev.target.closest('[data-season],[data-ep],[data-act]'); if (!t) return;
       if (t.dataset.season) { cs = +t.dataset.season; LS.set('ss:' + sh.k, cs); draw(); }
       else if (t.dataset.ep != null) { const l = eps.filter(e => e.s === cs), idx = +t.dataset.ep; closeModal(); openPlayer(l[idx], l, idx); }
@@ -1289,7 +1329,7 @@ async function openShow(sh) {
 
 /* ============ pencereler ============ */
 function openModal(html) { if (P.mini && P.exoActive) stopMini(); $('#sheet').innerHTML = html; $('#sheet').onclick = null; $('#sheet').onchange = null; $('#modal').hidden = false; }
-function closeModal() { $('#modal').hidden = true; $('#sheet').innerHTML = ''; }
+function closeModal() { dlModalOpen = false; $('#modal').hidden = true; $('#sheet').innerHTML = ''; }
 function openLists() {
   openModal(`<h2>Listelerim<button class="ib" data-act="close">${svg(IC.close)}</button></h2>
   ${playlists.length ? playlists.map(p => `<div class="pli"><div class="meta"><div class="nm">${esc(p.name)}</div><div class="sub">${p.type === 'xtream' ? 'Xtream' : p.url ? 'M3U bağlantısı' : 'M3U dosyası'} · ${nf(p.count)} içerik · ${p.updated ? new Date(p.updated).toLocaleString('tr-TR') : '—'}</div></div><div class="acts"><button class="btn sec sm" data-rf="${p.id}">Yenile</button><button class="btn bad sm" data-rm="${p.id}">Sil</button></div></div>`).join('') : '<div class="sub">Henüz liste yok.</div>'}
@@ -1416,7 +1456,7 @@ https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlaze
 /* ============ oynatıcı ============ */
 const V = $('#vid');
 const P = { mini: false, returnMini: false, fs: false, exoActive: false, dw: 0, item: null, queue: [], qi: 0, hls: null, mp: null, order: [], ei: 0, live: false, playing: false, wd: 0, idle: 0, sleep: 0, sleepT: 0, lastSave: 0, wl: null, netRetry: 0, mediaRetry: 0, retryT: 0, started: false };
-const urlOf = it => fixHost(it, it.xl ? it.u + '.' + S.xfmt : it.u);
+const urlOf = it => (it && dlMeta[it.k] && dlMeta[it.k].path) ? dlMeta[it.k].path : fixHost(it, it.xl ? it.u + '.' + S.xfmt : it.u);
 const altUrlOf = it => (it && it.xl) ? fixHost(it, it.u + '.' + (S.xfmt === 'ts' ? 'm3u8' : 'ts')) : '';
 const extOf = u => { const m = /\.(m3u8|ts|mp4|mkv|avi|mov|webm|m4v|flv)(?:\?|#|$)/i.exec(u.split('?')[0] + (u.includes('?') ? '?' : '')); return m ? m[1].toLowerCase() : ''; };
 const hasNativeFs = () => !!(window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.OGNative);
@@ -1902,6 +1942,14 @@ $('#cats').addEventListener('click', e => { const b = e.target.closest('[data-ca
 $('#list').addEventListener('scroll', () => requestAnimationFrame(() => paint()), { passive: true });
 window.addEventListener('resize', () => { applyWide(); if (tab !== 'home') { layout(); paint(true); } if (P.mini) { if (!isWide() || tab !== 'live') stopMini(); else placeMini(); } });
 $('#rows').addEventListener('click', e => {
+  const d = e.target.closest('[data-dl]'); if (d) {
+    e.stopPropagation();
+    const x = view[+d.dataset.dl]; if (!x) return;
+    if (isDl(x.k)) openDownloads();
+    else if (dlActive[x.k]) cancelDownload(x.k);
+    else startDownload(x);
+    return;
+  }
   const f = e.target.closest('[data-fv]'); if (f) { e.stopPropagation(); return toggleFav(view[+f.dataset.fv]); }
   const r = e.target.closest('[data-i]'); if (r) openEntry(view[+r.dataset.i]);
 });
@@ -1974,9 +2022,12 @@ function skinHome28(h, name) {
   /* sade ve şık arka plan (afiş karmaşası yok) */
   const accLabel = pl ? (pl.type === 'xtream' && pl.xt && pl.xt.user ? pl.xt.user : pl.name) : (playlists.length > 1 ? playlists.length + ' liste' : '');
   const stText = st && accLabel && !st.includes(accLabel) ? `${accLabel} · ${st}` : (st || accLabel);
+  const dlCount = Object.keys(dlMeta).length;
+  const dlActCount = Object.keys(dlActive).length;
+  const dlSub = dlActCount ? dlActCount + ' indiriliyor…' : (dlCount ? dlCount + ' video · Çevrimdışı' : 'Çevrimdışı izle');
   h.innerHTML = `<div class="v8"><div class="v8t"><div class="v8lg">${logoSvg(50)}<span class="v8bn">OG <b>PLAYER</b></span></div><span class="v8sp"></span>${stText ? `<button class="v8st" data-act="plchoose"><i class="${stOk ? '' : 'bad'}"></i><span>${esc(stText)}</span>${playlists.length > 1 ? ' ▾' : ''}</button>` : ''}<div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>
   <div class="v8cs">${card('live', 'Canlı TV', 'TÜM KANALLAR', data.live.length, 'kanal', liveSub, true)}${card('movie', 'Filmler', 'FİLMLER', data.movie.length, 'film', movieSub, false)}${card('series', 'Diziler', 'DİZİLER', data.series.length, 'dizi', seriesSub, false)}</div>
-  <div class="v8d">${dk('search', 'Ara', 'Kanal, film, dizi', '#3B82F6,#1D4ED8', IC.search)}${dk('fav', 'Favoriler', favs.size + ' öğe', '#FBA31A,#E8590C', IC.fav)}${dk('hist', 'Geçmiş', histN ? histN + ' kayıt' : 'Son izlenenler', '#A855F7,#6D28D9', IC.hist)}${dk('upd', 'Liste yenile', upd, '#10C98F,#0B8A62', IC.dl)}${dk('appupd', 'Güncel mi?', 'v' + APP_VER, '#06B6D4,#0284C7', IC.refresh)}${dk('set', 'Ayarlar', 'Oynatıcı, sistem', '#64748B,#334155', IC.set)}${dk('lists', 'Listeler', playlists.length + ' liste', '#F43F5E,#BE123C', IC.list)}</div>
+  <div class="v8d">${dk('search', 'Ara', 'Kanal, film, dizi', '#3B82F6,#1D4ED8', IC.search)}${dk('fav', 'Favoriler', favs.size + ' öğe', '#FBA31A,#E8590C', IC.fav)}${dk('dl', 'İndirilenler', dlSub, '#14B8A6,#0F766E', IC.dl)}${dk('hist', 'Geçmiş', histN ? histN + ' kayıt' : 'Son izlenenler', '#A855F7,#6D28D9', IC.hist)}${dk('upd', 'Liste yenile', upd, '#10C98F,#0B8A62', IC.refresh)}${dk('appupd', 'Güncel mi?', 'v' + APP_VER, '#06B6D4,#0284C7', IC.refresh)}${dk('set', 'Ayarlar', 'Oynatıcı, sistem', '#64748B,#334155', IC.set)}${dk('lists', 'Listeler', playlists.length + ' liste', '#F43F5E,#BE123C', IC.list)}</div>
   <div class="v8f">${footHtml()}</div></div>`;
 }
 function skinHome(h, name) {
@@ -2075,6 +2126,135 @@ document.addEventListener('click', e => {
 });
 setTimeout(() => { try { localStorage.setItem('og.ota.n', '0'); if (!window.__ogOta && !localStorage.getItem('og.ota.v')) idb.del('ota:html'); } catch { } }, 5000);
 if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() => otaCheck(false), 6 * 3600 * 1000); }
+/* ============ çevrimdışı indir & izle (Android + Windows) ============ */
+let dlModalOpen = false;
+const fmtBytes = b => !b ? '0 MB' : b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
+const saveDl = () => LS.set('dl', dlMeta);
+function refreshDlUi() {
+  if (tab === 'home') renderHome();
+  else if (L.grid) paint(true);
+  if (dlModalOpen && !$('#modal').hidden) openDownloads();
+}
+async function syncOfflineDisk() {
+  if (!hasOffline) return;
+  try {
+    const res = window.ogDl ? await window.ogDl.list() : await Capacitor.Plugins.OGNative.dlList();
+    if (!res) return;
+    dlFreeMb = res.freeMb || 0;
+    const disk = res.files || {};
+    let changed = false;
+    Object.keys(dlMeta).forEach(k => {
+      const f = disk[dlId(k)];
+      if (f && f.path) {
+        if (dlMeta[k].path !== f.path || dlMeta[k].sizeBytes !== f.sizeBytes) {
+          dlMeta[k].path = f.path; dlMeta[k].sizeBytes = f.sizeBytes; changed = true;
+        }
+      } else { delete dlMeta[k]; changed = true; }
+    });
+    if (changed) saveDl();
+  } catch { }
+}
+function startDownload(item) {
+  if (!hasOffline) return toast('Çevrimdışı indirme yalnızca Android ve Windows uygulamasında desteklenir.', 4000);
+  if (!item || item.kind === 'live') return toast('Canlı TV kanalları indirilemez; sadece film ve diziler indirilebilir.');
+  if (isDl(item.k)) return toast('Bu içerik zaten indirildi · İndirilenler bölümünden izleyebilirsin.');
+  if (dlActive[item.k]) return toast('Zaten indirme sırasında.');
+  const u = fixHost(item, item.u);
+  const ext = extOf(u) || 'mp4';
+  if (ext === 'm3u8') return toast('HLS (.m3u8) biçimli içerik indirilemiyor; sadece MP4/MKV dosyalar indirilebilir.', 4500);
+  dlActive[item.k] = { k: item.k, n: item.n, l: item.l || '', g: item.g || '', kind: item.kind, pid: item.pid || '', u: item.u, status: 'queued', pct: 0, mb: 0, totalMb: 0 };
+  const payload = { id: dlId(item.k), url: u, ext };
+  if (window.ogDl) window.ogDl.start(payload);
+  else Capacitor.Plugins.OGNative.dlStart(payload).catch(() => { });
+  toast('⬇ İndirme sırasına eklendi: ' + item.n, 3000);
+  refreshDlUi();
+}
+function cancelDownload(k) {
+  const id = dlId(k);
+  delete dlActive[k];
+  if (window.ogDl) window.ogDl.cancel(id);
+  else if (hasNativeFs() && Capacitor.Plugins.OGNative.dlCancel) Capacitor.Plugins.OGNative.dlCancel({ id }).catch(() => { });
+  toast('İndirme iptal edildi');
+  refreshDlUi();
+}
+function deleteDownload(k) {
+  const id = dlId(k);
+  delete dlActive[k]; delete dlMeta[k]; saveDl();
+  if (window.ogDl) window.ogDl.remove(id);
+  else if (hasNativeFs() && Capacitor.Plugins.OGNative.dlDelete) Capacitor.Plugins.OGNative.dlDelete({ id }).catch(() => { });
+  syncOfflineDisk().then(refreshDlUi);
+  toast('İndirilen dosya silindi');
+}
+function findDlKeyById(id) {
+  return Object.keys(dlActive).find(k => dlId(k) === id) || Object.keys(dlMeta).find(k => dlId(k) === id) || null;
+}
+function onDlEvent(ev) {
+  if (!ev || !ev.id) return;
+  const k = findDlKeyById(ev.id);
+  if (ev.type === 'dlProgress' && k && dlActive[k]) {
+    Object.assign(dlActive[k], { status: ev.status || 'downloading', pct: ev.pct, mb: ev.mb || 0, totalMb: ev.totalMb || 0 });
+    if (dlModalOpen && !$('#modal').hidden) openDownloads();
+    else if (L.grid) {
+      const idx = view.findIndex(x => x.k === k);
+      if (idx >= 0) { const b = $(`#rows [data-dl="${idx}"]`); if (b) b.textContent = dlBtnLabel(k); }
+    }
+  } else if (ev.type === 'dlDone' && k) {
+    const a = dlActive[k] || dlMeta[k] || { k, n: 'İndirilen video', l: '', g: '', kind: 'movie', pid: '' };
+    dlMeta[k] = { k: a.k, n: a.n, l: a.l || '', g: a.g || '', kind: a.kind || 'movie', pid: a.pid || '', u: a.u || '', path: ev.path, sizeBytes: ev.sizeBytes || 0, ts: Date.now() };
+    delete dlActive[k];
+    saveDl();
+    syncOfflineDisk().then(refreshDlUi);
+    toast('✓ İndirme tamamlandı (Çevrimdışı hazır): ' + dlMeta[k].n, 4500);
+  } else if (ev.type === 'dlCanceled' && k) {
+    delete dlActive[k];
+    refreshDlUi();
+  } else if (ev.type === 'dlError' && k) {
+    const nm = dlActive[k] ? dlActive[k].n : '';
+    delete dlActive[k];
+    toast('İndirme başarısız' + (nm ? ' (' + nm + ')' : '') + ': ' + (ev.message || ''), 5000);
+    refreshDlUi();
+  }
+}
+function openDownloads() {
+  dlModalOpen = true;
+  const acts = Object.values(dlActive);
+  const done = Object.values(dlMeta).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  const totalBytes = done.reduce((s, x) => s + (x.sizeBytes || 0), 0);
+  const freeTxt = dlFreeMb > 0 ? ` · Boş alan: ${(dlFreeMb / 1024).toFixed(1)} GB` : '';
+  const openDirBtn = window.ogDl ? `<button class="btn sec sm" data-dlact="open" style="margin-left:auto">Klasörü aç</button>` : '';
+  const actHtml = acts.length ? `<h3>İndiriliyor (${acts.length})</h3>` + acts.map(a => `
+    <div class="dli"><div class="meta" style="flex:1;min-width:0">
+      <div class="nm">${esc(a.n)}</div>
+      <div class="sub">${a.status === 'queued' ? 'Sırada bekliyor…' : (a.pct >= 0 ? `%${a.pct} · ${a.mb} / ${a.totalMb} MB` : `${a.mb} MB indirildi…`)}</div>
+      <div class="bar"><i style="width:${Math.max(4, a.pct || 4)}%"></i></div>
+    </div><button class="btn bad sm" data-dlcan="${esc(a.k)}">İptal</button></div>`).join('') : '';
+  const doneHtml = done.length ? `<h3>Çevrimdışı Hazır (${done.length})</h3>` + done.map(x => {
+    const pr = prog[x.k];
+    const bar = pr && pr.d ? `<div class="bar"><i style="width:${Math.min(100, pr.t / pr.d * 100)}%"></i></div>` : '';
+    const lg = x.l ? `<img src="${esc(x.l)}" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
+    return `<div class="dli" data-dlplay="${esc(x.k)}">
+      <div class="lg"><span>${esc((x.n || '?').trim().charAt(0).toUpperCase())}</span>${lg}</div>
+      <div class="meta" style="flex:1;min-width:0"><div class="nm">${esc(x.n)}</div><div class="sub">${x.kind === 'series' ? 'Dizi' : 'Film'} · ${fmtBytes(x.sizeBytes)} · Çevrimdışı</div>${bar}</div>
+      <button class="btn sm" data-dlplay="${esc(x.k)}">▶ İzle</button>
+      <button class="btn bad sm" data-dldel="${esc(x.k)}">Sil</button>
+    </div>`;
+  }).join('') : (!acts.length ? `<div class="empty" style="padding:28px 10px"><h2>İndirilen video yok</h2><p>Filmler veya Diziler ekranındaki <b>⬇ İndir</b> butonuna basarak internet yokken izleyebilirsin.</p></div>` : '');
+  openModal(`<h2>İndirilenler (Çevrimdışı)<button class="ib" data-act="close">${svg(IC.close)}</button></h2>
+    <div class="dlsum"><span>Kullanılan: <b>${fmtBytes(totalBytes)}</b>${freeTxt}</span>${openDirBtn}</div>
+    ${actHtml}${doneHtml}`);
+  $('#sheet').onclick = ev => {
+    const can = ev.target.closest('[data-dlcan]'); if (can) { cancelDownload(can.dataset.dlcan); return; }
+    const del = ev.target.closest('[data-dldel]'); if (del) { if (confirm('Bu indirilen dosya cihazdan silinsin mi?')) deleteDownload(del.dataset.dldel); return; }
+    const pl = ev.target.closest('[data-dlplay]'); if (pl) {
+      const it = dlMeta[pl.dataset.dlplay];
+      if (it) { dlModalOpen = false; closeModal(); openPlayer({ k: it.k, n: it.n, u: it.path, l: it.l, g: 'Çevrimdışı · ' + (it.g || ''), kind: it.kind || 'movie', pid: '' }, [{ k: it.k, n: it.n, u: it.path, l: it.l, g: 'Çevrimdışı', kind: it.kind || 'movie', pid: '' }], 0); }
+      return;
+    }
+    const act = ev.target.closest('[data-dlact],[data-act]'); if (!act) return;
+    if (act.dataset.dlact === 'open' && window.ogDl) window.ogDl.open();
+    else if (act.dataset.act === 'close') { dlModalOpen = false; closeModal(); }
+  };
+}
 function findHdTwin(it) {
   if (!it || it.kind !== 'live' || !data.live.length) return null;
   const clean = s => norm(s).replace(/\b(4k|uhd|2160p|hevc|raw|fhd|hd|sd|1080p|720p|h265|vip|yedek)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -2092,6 +2272,7 @@ function findHdTwin(it) {
       nativeProxy = (r && r.base) || '';
       hasExo = !!(r && r.exo);
       hasApkInstaller = !!(r && r.apkInstaller);
+      hasOffline = !!(r && r.offline);
       if (hasExo && (!S._v21 || !S._v24)) {
         S.xfmt = 'ts';
         S.engine = 'auto';
@@ -2103,6 +2284,8 @@ function findHdTwin(it) {
       if (hasExo && Capacitor.Plugins.OGNative.addListener) {
         Capacitor.Plugins.OGNative.addListener('exoEvent', ev => {
           if (!ev || !ev.type) return;
+          if (ev.type === 'dlProgress' || ev.type === 'dlDone' || ev.type === 'dlCanceled' || ev.type === 'dlError') { onDlEvent(ev); return; }
+          if (ev.type === 'dlCurrent' && P.item) { startDownload(P.item); return; }
           if (ev.type === 'apkProgress') {
             busy('Güncelleme indiriliyor… ' + (ev.pct >= 0 ? '%' + ev.pct + ' (' + ev.mb + ' / ' + ev.totalMb + ' MB)' : ev.mb + ' MB'));
             return;
@@ -2136,9 +2319,11 @@ function findHdTwin(it) {
       }
     }
   } catch { }
+  if (window.ogDl) { hasOffline = true; window.ogDl.onEvent(onDlEvent); }
+  await syncOfflineDisk();
   for (const p of playlists) { const d = await idb.get('pl:' + p.id); if (d) store[p.id] = d; }
   rebuild(); setTab('home');
-  if (!playlists.length) showLogin(false);
+  if (!playlists.length && !Object.keys(dlMeta).length) showLogin(false);
   for (const p of playlists) { loadEpg(p, false); if (p.type === 'xtream') refreshXtInfo(p); }
 })();
 </script>
