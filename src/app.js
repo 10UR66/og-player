@@ -73,7 +73,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.3.0';
+const APP_VER = '2.4.0';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -1476,6 +1476,15 @@ document.addEventListener('click', e => {
 });
 setTimeout(() => { try { localStorage.setItem('og.ota.n', '0'); if (!window.__ogOta && !localStorage.getItem('og.ota.v')) idb.del('ota:html'); } catch { } }, 5000);
 if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() => otaCheck(false), 6 * 3600 * 1000); }
+function findHdTwin(it) {
+  if (!it || it.kind !== 'live' || !data.live.length) return null;
+  const clean = s => norm(s).replace(/\b(4k|uhd|2160p|hevc|raw|fhd|hd|sd|1080p|720p|h265|vip|yedek)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const target = clean(it.n);
+  if (!target || target.length < 3) return null;
+  const cands = data.live.filter(x => x !== it && (!it.pid || x.pid === it.pid) && !/\b(4k|uhd|2160p)\b/i.test(x.n) && clean(x.n) === target);
+  if (!cands.length) return null;
+  return cands.find(x => /\bfhd\b/i.test(x.n)) || cands.find(x => /\b(hd|1080p)\b/i.test(x.n)) || cands[0];
+}
 (async function init() {
   applyTheme(); applySkin(); renderNav(); renderPlSel();
   try {
@@ -1484,11 +1493,12 @@ if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() =
       nativeProxy = (r && r.base) || '';
       hasExo = !!(r && r.exo);
       hasApkInstaller = !!(r && r.apkInstaller);
-      if (hasExo && !S._v21) {
+      if (hasExo && (!S._v21 || !S._v24)) {
         S.xfmt = 'ts';
         S.engine = 'auto';
         S.buf = 'high';
         S._v21 = 1;
+        S._v24 = 1;
         saveSt();
       }
       if (hasExo && Capacitor.Plugins.OGNative.addListener) {
@@ -1500,6 +1510,15 @@ if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() =
           }
           if (ev.type === 'apkDone') { busy(false); toast('İndirildi · kurulum açılıyor…', 4000); return; }
           if (ev.type === 'apkError') { busy(false); toast('Otomatik indirme başarısız: ' + (ev.message || ''), 4500); openExternal(REL_URL); return; }
+          if (ev.type === 'hw4kUnsupported' && P.item) {
+            const hd = findHdTwin(P.item);
+            if (hd) {
+              toast('Telefon çipi 4K 50fps desteklemiyor · ' + hd.n + ' açılıyor', 4000);
+              loadItem(hd);
+              if (!$('#side').hidden) updateSide(hd);
+            }
+            return;
+          }
           if (ev.type === 'ready') { P.playing = true; P.started = true; clearTimeout(P.healT); }
           else if (ev.type === 'progress') { saveExoProgress(ev.pos, ev.dur); }
           else if (ev.type === 'close') { if (ev.dur > 30) saveExoProgress(ev.pos, ev.dur); doClose(); }
