@@ -11,8 +11,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.StatFs;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -40,6 +42,7 @@ import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
@@ -80,8 +83,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -97,6 +102,8 @@ public class MainActivity extends BridgeActivity {
     private static int proxyPort = 0;
     private static final String PROXY_TOKEN = UUID.randomUUID().toString();
     private static final ExecutorService PROXY_POOL = Executors.newCachedThreadPool();
+    private static final ExecutorService DL_QUEUE = Executors.newSingleThreadExecutor();
+    private static final ConcurrentHashMap<String, AtomicBoolean> DL_CANCELS = new ConcurrentHashMap<>();
     private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
 
     // Native ExoPlayer (Media3) state
@@ -121,6 +128,7 @@ public class MainActivity extends BridgeActivity {
     private TextView btnBack10;
     private TextView btnFwd10;
     private TextView btnFmt;
+    private TextView btnDl;
     private TextView btnAspect;
     private TextView btnFav;
     private ExoPlayer exoPlayer;
@@ -467,6 +475,11 @@ public class MainActivity extends BridgeActivity {
 
         btnFmt = makePillBtn("TS ⇄ HLS", Color.parseColor("#44000000"), v -> switchToAltFormat(true));
         topBar.addView(btnFmt);
+        btnDl = makePillBtn("⬇ İndir", Color.parseColor("#2563EB"), v -> {
+            btnDl.setText("⏳ Sırada");
+            emitExoEvent("dlCurrent", new JSObject());
+        });
+        topBar.addView(btnDl);
         topBar.addView(makePillBtn("Ses / Alt", Color.parseColor("#44000000"), v -> openTracksDialog()));
         btnAspect = makePillBtn("Tam", Color.parseColor("#44000000"), v -> cycleAspect());
         topBar.addView(btnAspect);
@@ -603,6 +616,7 @@ public class MainActivity extends BridgeActivity {
 
     private static String detectFmtLabel(String url) {
         if (url == null) return "AKIS";
+        if (url.startsWith("file://")) return "ÇEVRİMDIŞI";
         String low = url.split("\\?")[0].toLowerCase(Locale.ROOT);
         if (low.endsWith(".m3u8")) return "HLS";
         if (low.endsWith(".ts")) return "TS";
@@ -694,8 +708,9 @@ public class MainActivity extends BridgeActivity {
             )
             .setTsExtractorTimestampSearchBytes(1500 * 188);
 
+        DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this, extractors)
-            .setDataSourceFactory(httpFactory);
+            .setDataSourceFactory(dataSourceFactory);
 
         MediaCodecSelector hwFirstSelector = (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
             List<MediaCodecInfo> all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
@@ -873,6 +888,11 @@ public class MainActivity extends BridgeActivity {
         btnPrev.setVisibility(isLive ? View.VISIBLE : View.GONE);
         btnNext.setVisibility(isLive ? View.VISIBLE : View.GONE);
         if (btnFmt != null) btnFmt.setVisibility(isLive && !exoAltUrl.isEmpty() ? View.VISIBLE : View.GONE);
+        if (btnDl != null) {
+            boolean showDl = !isLive && url != null && !url.startsWith("file://");
+            btnDl.setVisibility(showDl ? View.VISIBLE : View.GONE);
+            btnDl.setText("⬇ İndir");
+        }
         exoErrBox.setVisibility(View.GONE);
         exoSpinner.setVisibility(View.VISIBLE);
 
@@ -1497,6 +1517,194 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    private File getOfflineDir() {
+        File base = getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+        if (base == null) base = getFilesDir();
+        File dir = new File(base, "OGOffline");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private static String safeDlId(String id) {
+        if (id == null) return "vid";
+        return id.replaceAll("[^a-zA-Z0-9_-]", "_");
+    }
+
+    private static String safeDlExt(String ext) {
+        if (ext == null) return "mp4";
+        String e = ext.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        if (e.equals("mkv") || e.equals("mp4") || e.equals("avi") || e.equals("mov") || e.equals("webm") || e.equals("m4v") || e.equals("ts")) {
+            return e;
+        }
+        return "mp4";
+    }
+
+    void startOfflineDownload(String id, String dlUrl, String ext) {
+        String safeId = safeDlId(id);
+        String safeExt = safeDlExt(ext);
+        File dir = getOfflineDir();
+        File finalFile = new File(dir, safeId + "." + safeExt);
+        if (finalFile.exists() && finalFile.length() > 100000L) {
+            JSObject ok = new JSObject();
+            ok.put("id", id);
+            ok.put("path", "file://" + finalFile.getAbsolutePath());
+            ok.put("sizeBytes", finalFile.length());
+            mainHandler.post(() -> emitExoEvent("dlDone", ok));
+            return;
+        }
+        AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        DL_CANCELS.put(id, cancelFlag);
+
+        JSObject q = new JSObject();
+        q.put("id", id);
+        q.put("status", "queued");
+        q.put("pct", 0);
+        q.put("mb", 0);
+        q.put("totalMb", 0);
+        mainHandler.post(() -> emitExoEvent("dlProgress", q));
+
+        DL_QUEUE.execute(() -> {
+            if (cancelFlag.get()) {
+                DL_CANCELS.remove(id);
+                JSObject c = new JSObject(); c.put("id", id);
+                mainHandler.post(() -> emitExoEvent("dlCanceled", c));
+                return;
+            }
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            FileOutputStream fos = null;
+            File partFile = new File(dir, safeId + "." + safeExt + ".part");
+            try {
+                URL current = new URL(dlUrl);
+                int redirects = 0;
+                while (true) {
+                    if (cancelFlag.get()) throw new IOException("CANCELED");
+                    conn = (HttpURLConnection) current.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestProperty("User-Agent", "IPTVSmartersPlayer");
+                    int code = conn.getResponseCode();
+                    if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && redirects < 8) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) break;
+                        current = new URL(current, loc);
+                        redirects++;
+                        continue;
+                    }
+                    break;
+                }
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    throw new IOException("HTTP " + status);
+                }
+                long total = conn.getContentLengthLong();
+                if (partFile.exists()) partFile.delete();
+                in = conn.getInputStream();
+                fos = new FileOutputStream(partFile);
+                byte[] buf = new byte[65536];
+                long done = 0;
+                long lastEmit = 0;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (cancelFlag.get()) throw new IOException("CANCELED");
+                    fos.write(buf, 0, n);
+                    done += n;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmit >= 450) {
+                        lastEmit = now;
+                        JSObject p = new JSObject();
+                        p.put("id", id);
+                        p.put("status", "downloading");
+                        p.put("pct", total > 0 ? (int) Math.min(99, (done * 100L) / total) : -1);
+                        p.put("mb", Math.round(done / 10485.76) / 100.0);
+                        p.put("totalMb", total > 0 ? Math.round(total / 10485.76) / 100.0 : 0);
+                        mainHandler.post(() -> emitExoEvent("dlProgress", p));
+                    }
+                }
+                fos.flush();
+                fos.close();
+                fos = null;
+                in.close();
+                in = null;
+                conn.disconnect();
+                conn = null;
+
+                if (finalFile.exists()) finalFile.delete();
+                if (!partFile.renameTo(finalFile)) {
+                    throw new IOException("Dosya kaydedilemedi");
+                }
+                DL_CANCELS.remove(id);
+                JSObject ok = new JSObject();
+                ok.put("id", id);
+                ok.put("path", "file://" + finalFile.getAbsolutePath());
+                ok.put("sizeBytes", finalFile.length());
+                mainHandler.post(() -> emitExoEvent("dlDone", ok));
+            } catch (Exception e) {
+                if (partFile.exists()) partFile.delete();
+                DL_CANCELS.remove(id);
+                if (cancelFlag.get() || "CANCELED".equals(e.getMessage())) {
+                    JSObject c = new JSObject(); c.put("id", id);
+                    mainHandler.post(() -> emitExoEvent("dlCanceled", c));
+                } else {
+                    JSObject err = new JSObject();
+                    err.put("id", id);
+                    err.put("message", e.getMessage() != null ? e.getMessage() : "İndirme hatası");
+                    mainHandler.post(() -> emitExoEvent("dlError", err));
+                }
+            } finally {
+                if (fos != null) { try { fos.close(); } catch (IOException ignored) {} }
+                if (in != null) { try { in.close(); } catch (IOException ignored) {} }
+                if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
+            }
+        });
+    }
+
+    void cancelOfflineDownload(String id) {
+        AtomicBoolean flag = DL_CANCELS.get(id);
+        if (flag != null) flag.set(true);
+    }
+
+    void deleteOfflineDownload(String id) {
+        cancelOfflineDownload(id);
+        String prefix = safeDlId(id) + ".";
+        File dir = getOfflineDir();
+        File[] list = dir.listFiles();
+        if (list != null) {
+            for (File f : list) {
+                if (f.getName().startsWith(prefix)) f.delete();
+            }
+        }
+    }
+
+    JSObject listOfflineDownloads() {
+        JSObject ret = new JSObject();
+        File dir = getOfflineDir();
+        long freeMb = 0;
+        try {
+            StatFs sf = new StatFs(dir.getAbsolutePath());
+            freeMb = (sf.getAvailableBlocksLong() * sf.getBlockSizeLong()) / (1024L * 1024L);
+        } catch (Exception ignored) {}
+        ret.put("freeMb", freeMb);
+        JSObject files = new JSObject();
+        File[] list = dir.listFiles();
+        if (list != null) {
+            for (File f : list) {
+                String name = f.getName();
+                if (!f.isFile() || name.endsWith(".part")) continue;
+                int dot = name.lastIndexOf('.');
+                String key = dot > 0 ? name.substring(0, dot) : name;
+                JSObject info = new JSObject();
+                info.put("path", "file://" + f.getAbsolutePath());
+                info.put("sizeBytes", f.length());
+                files.put(key, info);
+            }
+        }
+        ret.put("files", files);
+        return ret;
+    }
+
     @CapacitorPlugin(name = "OGNative")
     public static class OGNativePlugin extends Plugin {
 
@@ -1527,7 +1735,43 @@ public class MainActivity extends BridgeActivity {
             ret.put("base", getProxyBase());
             ret.put("exo", true);
             ret.put("apkInstaller", true);
+            ret.put("offline", true);
             call.resolve(ret);
+        }
+
+        @PluginMethod
+        public void dlStart(PluginCall call) {
+            String id = call.getString("id", "");
+            String url = call.getString("url", "");
+            String ext = call.getString("ext", "mp4");
+            MainActivity act = instance;
+            if (act != null && !id.isEmpty() && !url.isEmpty()) {
+                act.startOfflineDownload(id, url, ext);
+            }
+            call.resolve();
+        }
+
+        @PluginMethod
+        public void dlCancel(PluginCall call) {
+            String id = call.getString("id", "");
+            MainActivity act = instance;
+            if (act != null && !id.isEmpty()) act.cancelOfflineDownload(id);
+            call.resolve();
+        }
+
+        @PluginMethod
+        public void dlDelete(PluginCall call) {
+            String id = call.getString("id", "");
+            MainActivity act = instance;
+            if (act != null && !id.isEmpty()) act.deleteOfflineDownload(id);
+            call.resolve();
+        }
+
+        @PluginMethod
+        public void dlList(PluginCall call) {
+            MainActivity act = instance;
+            if (act != null) call.resolve(act.listOfflineDownloads());
+            else call.resolve(new JSObject());
         }
 
         @PluginMethod
