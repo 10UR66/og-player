@@ -26,10 +26,11 @@ fs.mkdirSync(path.join(__dirname, 'dist'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, 'dist/index.html'), html);
 fs.mkdirSync(path.join(__dirname, 'ota'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, 'ota/app.html'), html);
+const nativeVer = '2.6.0';
 fs.writeFileSync(path.join(__dirname, 'ota/version.json'), JSON.stringify({
   ver,
-  native: '2.6.0',
-  apk: `https://github.com/10UR66/og-player/releases/download/v${ver}/OG-Player-${ver}.apk`,
-  note: '4 saniyede kapanan sik alt Kanal Bilgi Bandi (Zapping Bar) ve anlik Yukari/Asagi kanal degisimi'
+  native: nativeVer,
+  apk: `https://github.com/10UR66/og-player/releases/download/v${nativeVer}/OG-Player-${nativeVer}.apk`,
+  note: 'Dizi/bolum Izle (Play) butonu kumanda odak ve OK tusu duzeltmesi'
 }, null, 2) + '\n');
 console.log('dist/index.html & ota/app.html', (html.length / 1024).toFixed(0) + ' KB (v' + ver + ')');
