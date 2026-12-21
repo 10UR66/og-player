@@ -131,6 +131,18 @@ public class MainActivity extends BridgeActivity {
     private TextView btnDl;
     private TextView btnAspect;
     private TextView btnFav;
+    private LinearLayout exoZapBar;
+    private TextView zapBadgeLogo;
+    private TextView zapBadgeNo;
+    private TextView zapTitle;
+    private TextView zapCur;
+    private View zapProgFill;
+    private LinearLayout zapProgWrap;
+    private TextView zapNext;
+    private TextView zapNoRight;
+    private TextView zapStateRight;
+    private TextView zapResRight;
+    private TextView zapAspectRight;
     private ExoPlayer exoPlayer;
 
     private boolean exoActive = false;
@@ -149,11 +161,13 @@ public class MainActivity extends BridgeActivity {
     private String exoAltUrl = "";
     private String exoFmtLabel = "TS";
     private String exoResLabel = "";
+    private String exoDimLabel = "";
     private String exoDecLabel = "";
     private int exoRetries = 0;
     private long bufferingSinceMs = 0L;
 
     private final Runnable hideHudTask = this::hideExoHud;
+    private final Runnable hideZapTask = this::hideZapBar;
     private final Runnable stallWatchdogTask = new Runnable() {
         @Override
         public void run() {
@@ -231,6 +245,10 @@ public class MainActivity extends BridgeActivity {
         if (exoActive && !exoMini && event.getAction() == KeyEvent.ACTION_DOWN) {
             int code = event.getKeyCode();
             if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
+                if (exoHudVisible) {
+                    hideExoHud();
+                    return true;
+                }
                 setWebViewHidden(false);
                 emitExoEvent("close", makePosObj());
                 return true;
@@ -291,8 +309,10 @@ public class MainActivity extends BridgeActivity {
                     if (!exoLive && exoPlayer != null) {
                         long delta = code == KeyEvent.KEYCODE_MEDIA_REWIND ? -30000L : -10000L;
                         exoPlayer.seekTo(Math.max(0, exoPlayer.getCurrentPosition() + delta));
+                        showExoHud();
+                    } else if (exoLive) {
+                        openTracksDialog();
                     }
-                    showExoHud();
                     return true;
                 }
                 if (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
@@ -301,8 +321,11 @@ public class MainActivity extends BridgeActivity {
                         long dur = exoPlayer.getDuration();
                         long next = exoPlayer.getCurrentPosition() + delta;
                         exoPlayer.seekTo(dur > 0 ? Math.min(dur, next) : next);
+                        showExoHud();
+                    } else if (exoLive) {
+                        cycleAspect();
+                        showZapBar();
                     }
-                    showExoHud();
                     return true;
                 }
                 if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
@@ -590,6 +613,147 @@ public class MainActivity extends BridgeActivity {
         ));
         exoRoot.addView(exoHud);
 
+        // Sleek bottom Zapping Info Banner (auto-hides after 4s, never blocks Up/Down zapping)
+        exoZapBar = new LinearLayout(this);
+        exoZapBar.setOrientation(LinearLayout.HORIZONTAL);
+        exoZapBar.setGravity(Gravity.CENTER_VERTICAL);
+        exoZapBar.setPadding(dp(16), dp(12), dp(18), dp(12));
+        GradientDrawable zapBg = new GradientDrawable();
+        zapBg.setColor(Color.parseColor("#EB0D173B"));
+        zapBg.setCornerRadius(dp(18));
+        zapBg.setStroke(dp(1), Color.parseColor("#5560A5FA"));
+        exoZapBar.setBackground(zapBg);
+        exoZapBar.setVisibility(View.GONE);
+
+        zapBadgeLogo = new TextView(this);
+        zapBadgeLogo.setText("TV");
+        zapBadgeLogo.setTextColor(Color.parseColor("#0F172A"));
+        zapBadgeLogo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        zapBadgeLogo.setTypeface(Typeface.DEFAULT_BOLD);
+        zapBadgeLogo.setGravity(Gravity.CENTER);
+        GradientDrawable logoBg = new GradientDrawable();
+        logoBg.setColor(Color.WHITE);
+        logoBg.setCornerRadius(dp(10));
+        zapBadgeLogo.setBackground(logoBg);
+        LinearLayout.LayoutParams zlLp = new LinearLayout.LayoutParams(dp(50), dp(44));
+        zlLp.setMargins(0, 0, dp(10), 0);
+        zapBadgeLogo.setLayoutParams(zlLp);
+        exoZapBar.addView(zapBadgeLogo);
+
+        zapBadgeNo = new TextView(this);
+        zapBadgeNo.setText("1");
+        zapBadgeNo.setTextColor(Color.WHITE);
+        zapBadgeNo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        zapBadgeNo.setTypeface(Typeface.DEFAULT_BOLD);
+        zapBadgeNo.setGravity(Gravity.CENTER);
+        zapBadgeNo.setMinWidth(dp(34));
+        zapBadgeNo.setPadding(dp(8), dp(6), dp(8), dp(6));
+        GradientDrawable noBg = new GradientDrawable();
+        noBg.setColor(Color.parseColor("#3B82F6"));
+        noBg.setCornerRadius(dp(8));
+        zapBadgeNo.setBackground(noBg);
+        LinearLayout.LayoutParams znLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        znLp.setMargins(0, 0, dp(14), 0);
+        zapBadgeNo.setLayoutParams(znLp);
+        exoZapBar.addView(zapBadgeNo);
+
+        LinearLayout zapMid = new LinearLayout(this);
+        zapMid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams zmLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        zmLp.setMargins(0, 0, dp(14), 0);
+        zapMid.setLayoutParams(zmLp);
+
+        zapTitle = new TextView(this);
+        zapTitle.setTextColor(Color.WHITE);
+        zapTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        zapTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        zapTitle.setSingleLine(true);
+        zapTitle.setEllipsize(TextUtils.TruncateAt.END);
+        zapMid.addView(zapTitle);
+
+        zapCur = new TextView(this);
+        zapCur.setTextColor(Color.parseColor("#E2E8F0"));
+        zapCur.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        zapCur.setSingleLine(true);
+        zapCur.setEllipsize(TextUtils.TruncateAt.END);
+        zapCur.setPadding(0, dp(2), 0, dp(4));
+        zapMid.addView(zapCur);
+
+        zapProgWrap = new LinearLayout(this);
+        zapProgWrap.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable pTrack = new GradientDrawable();
+        pTrack.setColor(Color.parseColor("#33FFFFFF"));
+        pTrack.setCornerRadius(dp(3));
+        zapProgWrap.setBackground(pTrack);
+        LinearLayout.LayoutParams pwLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
+        pwLp.setMargins(0, 0, 0, dp(4));
+        zapProgWrap.setLayoutParams(pwLp);
+        zapProgFill = new View(this);
+        GradientDrawable pFill = new GradientDrawable();
+        pFill.setColor(Color.parseColor("#60A5FA"));
+        pFill.setCornerRadius(dp(3));
+        zapProgFill.setBackground(pFill);
+        zapProgFill.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f));
+        zapProgWrap.addView(zapProgFill);
+        View pRest = new View(this);
+        pRest.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        zapProgWrap.addView(pRest);
+        zapMid.addView(zapProgWrap);
+
+        zapNext = new TextView(this);
+        zapNext.setTextColor(Color.parseColor("#94A3B8"));
+        zapNext.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        zapNext.setSingleLine(true);
+        zapNext.setEllipsize(TextUtils.TruncateAt.END);
+        zapMid.addView(zapNext);
+
+        TextView zapHint = new TextView(this);
+        zapHint.setText("▲▼ Kanal  ·  ◀ Ses / Altyazı  ·  OK Menü  ·  ▶ Görüntü oranı");
+        zapHint.setTextColor(Color.parseColor("#93C5FD"));
+        zapHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        zapHint.setSingleLine(true);
+        zapHint.setPadding(0, dp(4), 0, 0);
+        zapMid.addView(zapHint);
+        exoZapBar.addView(zapMid);
+
+        LinearLayout zapRight = new LinearLayout(this);
+        zapRight.setOrientation(LinearLayout.VERTICAL);
+        zapRight.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        zapNoRight = new TextView(this);
+        zapNoRight.setTextColor(Color.WHITE);
+        zapNoRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        zapNoRight.setTypeface(Typeface.DEFAULT_BOLD);
+        zapNoRight.setGravity(Gravity.END);
+        zapRight.addView(zapNoRight);
+
+        zapStateRight = new TextView(this);
+        zapStateRight.setText("BAĞLANIYOR");
+        zapStateRight.setTextColor(Color.parseColor("#FACC15"));
+        zapStateRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
+        zapStateRight.setTypeface(Typeface.DEFAULT_BOLD);
+        zapStateRight.setGravity(Gravity.END);
+        zapRight.addView(zapStateRight);
+
+        zapResRight = new TextView(this);
+        zapResRight.setTextColor(Color.WHITE);
+        zapResRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        zapResRight.setTypeface(Typeface.DEFAULT_BOLD);
+        zapResRight.setGravity(Gravity.END);
+        zapRight.addView(zapResRight);
+
+        zapAspectRight = new TextView(this);
+        zapAspectRight.setTextColor(Color.parseColor("#94A3B8"));
+        zapAspectRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        zapAspectRight.setGravity(Gravity.END);
+        zapRight.addView(zapAspectRight);
+        exoZapBar.addView(zapRight);
+
+        FrameLayout.LayoutParams zbLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+        );
+        zbLp.setMargins(dp(24), 0, dp(24), dp(20));
+        exoRoot.addView(exoZapBar, zbLp);
+
         // Tap video: mini -> expand to fullscreen; fullscreen -> toggle HUD on/off cleanly
         playerView.setOnClickListener(v -> {
             if (exoMini) {
@@ -772,12 +936,20 @@ public class MainActivity extends BridgeActivity {
                 if (state == Player.STATE_BUFFERING) {
                     bufferingSinceMs = System.currentTimeMillis();
                     exoSpinner.setVisibility(View.VISIBLE);
+                    if (zapStateRight != null) {
+                        zapStateRight.setText("BAĞLANIYOR");
+                        zapStateRight.setTextColor(Color.parseColor("#FACC15"));
+                    }
                 } else if (state == Player.STATE_READY) {
                     bufferingSinceMs = 0L;
                     exoRetries = 0;
                     exoStartedThisItem = true;
                     exoSpinner.setVisibility(View.GONE);
                     exoErrBox.setVisibility(View.GONE);
+                    if (zapStateRight != null) {
+                        zapStateRight.setText("OYNATILIYOR");
+                        zapStateRight.setTextColor(Color.parseColor("#4ADE80"));
+                    }
                     updatePlayPauseLabel();
                     emitExoEvent("ready", new JSObject());
                 } else if (state == Player.STATE_ENDED) {
@@ -797,6 +969,10 @@ public class MainActivity extends BridgeActivity {
                 else if (videoSize.height >= 1000) exoResLabel = "1080p";
                 else if (videoSize.height >= 700) exoResLabel = "720p";
                 else if (videoSize.height > 0) exoResLabel = videoSize.height + "p";
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    exoDimLabel = videoSize.width + " × " + videoSize.height;
+                    if (zapResRight != null) zapResRight.setText(exoDimLabel);
+                }
                 updateTechBadge();
             }
 
@@ -854,7 +1030,8 @@ public class MainActivity extends BridgeActivity {
         playerView.setPlayer(exoPlayer);
     }
 
-    void startExoPlay(String url, String altUrl, String title, String sub, boolean isLive, boolean isFav, String aspect, String bufMode,
+    void startExoPlay(String url, String altUrl, String title, String sub, String chNo, String epgCur, String epgNext, double epgPct,
+                      boolean isLive, boolean isFav, String aspect, String bufMode,
                       boolean mini, double left, double top, double width, double height, double vw, double vh, long resumeMs) {
         ensureExoUi();
         buildExoPlayerIfNeeded(bufMode != null && !bufMode.isEmpty() ? bufMode : "high");
@@ -873,14 +1050,45 @@ public class MainActivity extends BridgeActivity {
         exoAllowSwVideo = false;
         exoEmitted4kOverload = false;
         exoResLabel = "";
+        exoDimLabel = "";
         exoDecLabel = "";
         exoFmtLabel = detectFmtLabel(url);
         bufferingSinceMs = System.currentTimeMillis();
         updateTechBadge();
         updateFavLabel();
 
-        hudTitle.setText(title != null ? title : "");
+        String safeTitle = title != null ? title : "";
+        hudTitle.setText(safeTitle);
         hudSub.setText(sub != null ? sub : "");
+        if (zapTitle != null) {
+            String initials = safeTitle.replaceAll("^(TR|DE|UK|US|FR|NL)\\s*[:|\\-]\\s*", "").trim();
+            if (initials.length() > 3) initials = initials.substring(0, 3);
+            zapBadgeLogo.setText(initials.isEmpty() ? "TV" : initials.toUpperCase(Locale.ROOT));
+            boolean hasNo = chNo != null && !chNo.isEmpty();
+            zapBadgeNo.setVisibility(hasNo ? View.VISIBLE : View.GONE);
+            zapBadgeNo.setText(hasNo ? chNo : "");
+            zapNoRight.setVisibility(hasNo ? View.VISIBLE : View.GONE);
+            zapNoRight.setText(hasNo ? "N° " + chNo : "");
+            zapTitle.setText(safeTitle);
+            String curTxt = epgCur != null && !epgCur.isEmpty() ? epgCur : (sub != null ? sub : "");
+            zapCur.setText(curTxt);
+            zapCur.setVisibility(curTxt.isEmpty() ? View.GONE : View.VISIBLE);
+            boolean hasNext = epgNext != null && !epgNext.isEmpty();
+            zapNext.setText(hasNext ? "Sonraki: " + epgNext : "");
+            zapNext.setVisibility(hasNext ? View.VISIBLE : View.GONE);
+            if (epgPct > 0 && epgPct <= 100) {
+                zapProgWrap.setVisibility(View.VISIBLE);
+                float w = (float) (epgPct / 100.0);
+                zapProgFill.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, w));
+                View rest = zapProgWrap.getChildAt(1);
+                if (rest != null) rest.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, Math.max(0.001f, 1f - w)));
+            } else {
+                zapProgWrap.setVisibility(View.GONE);
+            }
+            zapStateRight.setText("BAĞLANIYOR");
+            zapStateRight.setTextColor(Color.parseColor("#FACC15"));
+            zapResRight.setText("");
+        }
         hudLiveBadge.setVisibility(isLive ? View.VISIBLE : View.GONE);
         hudSeekRow.setVisibility(isLive ? View.GONE : View.VISIBLE);
         btnBack10.setVisibility(isLive ? View.GONE : View.VISIBLE);
@@ -904,10 +1112,17 @@ public class MainActivity extends BridgeActivity {
             playerFullscreen = true;
             setWebViewHidden(true);
             applyImmersive(this, true);
-            showExoHud();
+            if (isLive) {
+                hideExoHud();
+                showZapBar();
+            } else {
+                hideZapBar();
+                showExoHud();
+            }
         } else {
             setWebViewHidden(false);
             hideExoHud();
+            hideZapBar();
         }
 
         exoPlayer.stop();
@@ -960,10 +1175,12 @@ public class MainActivity extends BridgeActivity {
             setWebViewHidden(true);
             applyImmersive(this, true);
             applyExoLayout(false, 0, 0, 0, 0, 0, 0);
-            showExoHud();
+            if (exoLive) { hideExoHud(); showZapBar(); }
+            else { hideZapBar(); showExoHud(); }
         } else {
             playerFullscreen = false;
             setWebViewHidden(false);
+            hideZapBar();
             applyImmersive(this, false);
             applyExoLayout(true, left, top, width, height, vw, vh);
         }
@@ -971,6 +1188,7 @@ public class MainActivity extends BridgeActivity {
 
     void stopExo() {
         mainHandler.removeCallbacks(hideHudTask);
+        mainHandler.removeCallbacks(hideZapTask);
         mainHandler.removeCallbacks(retryTask);
         mainHandler.removeCallbacks(tickTask);
         mainHandler.removeCallbacks(stallWatchdogTask);
@@ -980,6 +1198,7 @@ public class MainActivity extends BridgeActivity {
         exoCurrentUrl = "";
         exoAltUrl = "";
         bufferingSinceMs = 0L;
+        hideZapBar();
         setWebViewHidden(false);
         if (exoPlayer != null) {
             try { exoPlayer.stop(); exoPlayer.clearMediaItems(); } catch (Exception ignored) {}
@@ -1011,6 +1230,9 @@ public class MainActivity extends BridgeActivity {
         if (btnAspect != null) {
             btnAspect.setText("cover".equals(aspect) ? "Doldur" : "contain".equals(aspect) ? "16:9" : "Tam");
         }
+        if (zapAspectRight != null) {
+            zapAspectRight.setText("cover".equals(aspect) ? "Doldur (Yakın)" : "contain".equals(aspect) ? "Sığdır (Orijinal)" : "Tam Ekran");
+        }
     }
 
     private void cycleAspect() {
@@ -1039,8 +1261,22 @@ public class MainActivity extends BridgeActivity {
         btnFav.setTextColor(exoIsFav ? Color.parseColor("#FACC15") : Color.WHITE);
     }
 
+    private void showZapBar() {
+        if (exoZapBar == null || exoMini) return;
+        exoZapBar.setVisibility(View.VISIBLE);
+        mainHandler.removeCallbacks(hideZapTask);
+        mainHandler.postDelayed(hideZapTask, 4000);
+    }
+
+    private void hideZapBar() {
+        if (exoZapBar == null) return;
+        exoZapBar.setVisibility(View.GONE);
+        mainHandler.removeCallbacks(hideZapTask);
+    }
+
     private void showExoHud() {
         if (exoHud == null || exoMini) return;
+        hideZapBar();
         exoHudVisible = true;
         exoHud.setVisibility(View.VISIBLE);
         if (btnPlayPause != null) {
@@ -1791,6 +2027,10 @@ public class MainActivity extends BridgeActivity {
             String title = call.getString("title", "");
             String sub = call.getString("sub");
             if (sub == null) sub = call.getString("subtitle", "");
+            String chNo = call.getString("chNo", "");
+            String epgCur = call.getString("epgCur", "");
+            String epgNext = call.getString("epgNext", "");
+            double epgPct = call.getDouble("epgPct", 0.0);
             Boolean liveOpt = call.getBoolean("isLive");
             if (liveOpt == null) liveOpt = call.getBoolean("live", true);
             boolean isLive = Boolean.TRUE.equals(liveOpt);
@@ -1810,7 +2050,7 @@ public class MainActivity extends BridgeActivity {
             MainActivity act = instance;
             if (act != null && !url.isEmpty()) {
                 final String finalSub = sub;
-                act.runOnUiThread(() -> act.startExoPlay(url, altUrl, title, finalSub, isLive, isFav, aspect, buf, mini, left, top, width, height, vw, vh, resumeMs));
+                act.runOnUiThread(() -> act.startExoPlay(url, altUrl, title, finalSub, chNo, epgCur, epgNext, epgPct, isLive, isFav, aspect, buf, mini, left, top, width, height, vw, vh, resumeMs));
             }
             call.resolve();
         }
