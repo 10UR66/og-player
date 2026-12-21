@@ -151,6 +151,17 @@ public class MainActivity extends BridgeActivity {
     private boolean exoIsFav = false;
     private boolean exoHudVisible = false;
     private boolean exoSeeking = false;
+    private boolean exoKeySeeking = false;
+    private long exoPendingSeekMs = -1L;
+    private long exoSeekHoldUntil = 0L;
+    private final Runnable commitKeySeekTask = () -> {
+        if (exoPlayer != null && exoPendingSeekMs >= 0L) {
+            exoSeekHoldUntil = android.os.SystemClock.elapsedRealtime() + 800L;
+            exoPlayer.seekTo(exoPendingSeekMs);
+        }
+        exoKeySeeking = false;
+        exoPendingSeekMs = -1L;
+    };
     private boolean exoStartedThisItem = false;
     private boolean exoTriedAlt = false;
     private boolean exoAllowSwVideo = false;
@@ -291,6 +302,15 @@ public class MainActivity extends BridgeActivity {
                     if (f == null || f == exoRoot || f == playerView) {
                         if (btnPlayPause != null) btnPlayPause.requestFocus();
                         if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) return true;
+                    }
+                    if (f == hudSeek && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
+                        if (exoKeySeeking && exoPendingSeekMs >= 0L) {
+                            mainHandler.removeCallbacks(commitKeySeekTask);
+                            commitKeySeekTask.run();
+                        } else {
+                            togglePlayPause();
+                        }
+                        return true;
                     }
                     return super.dispatchKeyEvent(event);
                 }
@@ -530,6 +550,7 @@ public class MainActivity extends BridgeActivity {
         hudTime.setText("0:00");
         hudSeek = new SeekBar(this);
         hudSeek.setMax(1000);
+        hudSeek.setKeyProgressIncrement(20);
         hudSeek.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#4C8DFF")));
         hudSeek.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
         LinearLayout.LayoutParams skLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -538,12 +559,26 @@ public class MainActivity extends BridgeActivity {
         hudSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 if (fromUser && exoPlayer != null && exoPlayer.getDuration() > 0) {
-                    hudTime.setText(fmtMs(exoPlayer.getDuration() * progress / 1000L));
+                    long targetMs = exoPlayer.getDuration() * progress / 1000L;
+                    hudTime.setText(fmtMs(targetMs));
+                    resetHudTimer();
+                    if (!exoSeeking) {
+                        exoKeySeeking = true;
+                        exoPendingSeekMs = targetMs;
+                        mainHandler.removeCallbacks(commitKeySeekTask);
+                        mainHandler.postDelayed(commitKeySeekTask, 320L);
+                    }
                 }
             }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) { exoSeeking = true; resetHudTimer(); }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {
+                exoSeeking = true;
+                exoKeySeeking = false;
+                mainHandler.removeCallbacks(commitKeySeekTask);
+                resetHudTimer();
+            }
             @Override public void onStopTrackingTouch(SeekBar seekBar) {
                 if (exoPlayer != null && exoPlayer.getDuration() > 0) {
+                    exoSeekHoldUntil = android.os.SystemClock.elapsedRealtime() + 800L;
                     exoPlayer.seekTo(exoPlayer.getDuration() * seekBar.getProgress() / 1000L);
                 }
                 exoSeeking = false;
@@ -1301,7 +1336,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void updateProgressUi() {
-        if (exoPlayer == null || exoLive || exoSeeking) return;
+        if (exoPlayer == null || exoLive || exoSeeking || exoKeySeeking || android.os.SystemClock.elapsedRealtime() < exoSeekHoldUntil) return;
         long pos = Math.max(0, exoPlayer.getCurrentPosition());
         long dur = exoPlayer.getDuration();
         if (dur > 0) {
