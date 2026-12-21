@@ -79,7 +79,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.6.0';
+const APP_VER = '2.6.1';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -692,8 +692,8 @@ async function openShow(sh) {
     <div class="chips">${seasons.map(s => `<button class="chip ${s === cs ? 'on' : ''}" data-season="${s}">${seasons.length === 1 && s === 1 ? 'Bölümler' : s + '. Sezon'}</button>`).join('')}</div>
     ${list.map((e, i) => {
       const pr = prog[e.k];
-      const dlH = hasOffline ? `<button class="epdl ${isDl(e.k) ? 'ok' : dlActive[e.k] ? 'act' : ''}" data-epdl="${i}" data-epk="${esc(e.k)}" title="Çevrimdışı indir">${isDl(e.k) ? '✓ Hazır' : dlActive[e.k] ? dlBtnLabel(e.k) : '⬇ İndir'}</button>` : '';
-      return `<div class="erow" data-ep="${i}"><div class="n">${e.e || i + 1}</div><div class="meta" style="flex:1;min-width:0"><div class="nm">${esc(e.n)}</div>${pr && pr.d ? `<div class="bar"><i style="width:${Math.min(100, pr.t / pr.d * 100)}%"></i></div>` : ''}</div>${dlH}${svg(IC.play)}</div>`;
+      const dlH = hasOffline ? `<button type="button" class="epdl ${isDl(e.k) ? 'ok' : dlActive[e.k] ? 'act' : ''}" data-epdl="${i}" data-epk="${esc(e.k)}" title="Çevrimdışı indir">${isDl(e.k) ? '✓ Hazır' : dlActive[e.k] ? dlBtnLabel(e.k) : '⬇ İndir'}</button>` : '';
+      return `<div class="erow" data-ep="${i}"><div class="n">${e.e || i + 1}</div><div class="meta" style="flex:1;min-width:0"><div class="nm">${esc(e.n)}</div>${pr && pr.d ? `<div class="bar"><i style="width:${Math.min(100, pr.t / pr.d * 100)}%"></i></div>` : ''}</div>${dlH}<button type="button" class="epplay" data-ep="${i}" title="Oynat">${svg(IC.play)}<span>İzle</span></button></div>`;
     }).join('')}`;
     $('#sheet').onclick = ev => {
       const dlBtn = ev.target.closest('[data-epdl]');
@@ -712,6 +712,8 @@ async function openShow(sh) {
       else if (t.dataset.act === 'close') closeModal();
       else if (t.dataset.act === 'sfav') { toggleFav(sh); draw(); }
     };
+    const fp = $('#sheet .epplay');
+    if (fp) fp.focus({ preventScroll: true });
   };
   draw();
 }
@@ -1334,7 +1336,15 @@ document.addEventListener('keydown', e => {
   if (!$('#otabar').hidden) return otaKey(e);
   const k = e.key;
   if (!$('#welcome').hidden) { if (ARROWS.includes(k)) navKey(e, [$('#welcome')]); else if (k === 'Escape') handleBack(); return; }
-  if (!$('#modal').hidden) { if (k === 'Escape') closeModal(); else if (ARROWS.includes(k)) navKey(e, [$('#sheet')]); return; }
+  if (!$('#modal').hidden) {
+    if (k === 'Escape' || k === 'BrowserBack' || k === 'Backspace') { e.preventDefault(); closeModal(); }
+    else if (ARROWS.includes(k)) navKey(e, [$('#sheet')]);
+    else if (k === 'Enter' || k === ' ' || e.keyCode === 23 || e.keyCode === 66) {
+      const el = document.activeElement;
+      if (el && $('#sheet').contains(el) && el.tagName !== 'INPUT' && el.tagName !== 'SELECT') { e.preventDefault(); el.click(); }
+    }
+    return;
+  }
   mainKey(e);
 });
 ['mousedown', 'touchstart'].forEach(ev => document.addEventListener(ev, () => { kbd = false; }, { passive: true }));
