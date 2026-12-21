@@ -1,6 +1,6 @@
 {
-  "ver": "2.6.0",
+  "ver": "2.6.1",
   "native": "2.6.0",
   "apk": "https://github.com/10UR66/og-player/releases/download/v2.6.0/OG-Player-2.6.0.apk",
-  "note": "4 saniyede kapanan sik alt Kanal Bilgi Bandi (Zapping Bar) ve anlik Yukari/Asagi kanal degisimi"
+  "note": "Dizi/bolum Izle (Play) butonu kumanda odak ve OK tusu duzeltmesi"
 }

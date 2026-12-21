@@ -518,9 +518,12 @@ body.wide .card .ct{font-size:12px;margin-top:5px;line-height:1.25}
 .poster .dlb{position:absolute;top:7px;left:7px;min-width:30px;height:30px;padding:0 7px;border-radius:99px;border:1px solid rgba(255,255,255,.28);background:rgba(10,16,38,.82);color:#fff;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:2}
 .poster .dlb.act{background:#2563EB;border-color:#93C5FD}
 .poster .dlb.ok{background:#10B981;border-color:#6EE7B7}
-.epdl{flex:none;height:32px;padding:0 11px;border-radius:99px;border:1px solid rgba(255,255,255,.2);background:rgba(37,99,235,.28);color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:6px}
+.epdl{flex:none;height:34px;padding:0 12px;border-radius:99px;border:1px solid rgba(255,255,255,.22);background:rgba(37,99,235,.28);color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:6px}
 .epdl.act{background:#2563EB;border-color:#93C5FD}
 .epdl.ok{background:#059669;border-color:#6EE7B7}
+.epplay{flex:none;height:34px;padding:0 13px;border-radius:99px;border:1.5px solid rgba(255,255,255,.28);background:var(--ac);color:#fff;font-size:12px;font-weight:800;display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.epplay svg{width:14px;height:14px}
+.epdl:focus,.epdl:focus-visible,.epplay:focus,.epplay:focus-visible{outline:2.5px solid #fff;outline-offset:2px;box-shadow:0 0 0 4px rgba(59,130,246,.55);transform:scale(1.06)}
 .dlsum{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid var(--line);font-size:13px;color:var(--mut);margin-bottom:10px}
 .dlsum b{color:#fff}
 .dli{display:flex;align-items:center;gap:10px;padding:10px;border-radius:14px;background:rgba(255,255,255,.05);border:1px solid var(--line);margin-bottom:8px;cursor:pointer}
@@ -599,7 +602,7 @@ body.wide .card .ct{font-size:12px;margin-top:5px;line-height:1.25}
 <div id="dlbar" hidden></div>
 <div id="otabar" hidden></div>
 
-<script>window.OG_BUILT='2.6.0';(function(){try{if(window.__ogOta)return;var L=localStorage,v=L.getItem('og.ota.v');if(!v)return;
+<script>window.OG_BUILT='2.6.1';(function(){try{if(window.__ogOta)return;var L=localStorage,v=L.getItem('og.ota.v');if(!v)return;
 function c(a,b){a=a.split('.');b=b.split('.');for(var i=0;i<3;i++){var d=(+a[i]||0)-(+b[i]||0);if(d)return d}return 0}
 function drop(){L.removeItem('og.ota.v');L.removeItem('og.ota.h');L.removeItem('og.ota.n')}
 if(c(v,OG_BUILT)<=0){drop();return}
@@ -699,7 +702,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.6.0';
+const APP_VER = '2.6.1';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 // Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
 const DEFAULT_PORTAL = '';
@@ -1312,8 +1315,8 @@ async function openShow(sh) {
     <div class="chips">${seasons.map(s => `<button class="chip ${s === cs ? 'on' : ''}" data-season="${s}">${seasons.length === 1 && s === 1 ? 'Bölümler' : s + '. Sezon'}</button>`).join('')}</div>
     ${list.map((e, i) => {
       const pr = prog[e.k];
-      const dlH = hasOffline ? `<button class="epdl ${isDl(e.k) ? 'ok' : dlActive[e.k] ? 'act' : ''}" data-epdl="${i}" data-epk="${esc(e.k)}" title="Çevrimdışı indir">${isDl(e.k) ? '✓ Hazır' : dlActive[e.k] ? dlBtnLabel(e.k) : '⬇ İndir'}</button>` : '';
-      return `<div class="erow" data-ep="${i}"><div class="n">${e.e || i + 1}</div><div class="meta" style="flex:1;min-width:0"><div class="nm">${esc(e.n)}</div>${pr && pr.d ? `<div class="bar"><i style="width:${Math.min(100, pr.t / pr.d * 100)}%"></i></div>` : ''}</div>${dlH}${svg(IC.play)}</div>`;
+      const dlH = hasOffline ? `<button type="button" class="epdl ${isDl(e.k) ? 'ok' : dlActive[e.k] ? 'act' : ''}" data-epdl="${i}" data-epk="${esc(e.k)}" title="Çevrimdışı indir">${isDl(e.k) ? '✓ Hazır' : dlActive[e.k] ? dlBtnLabel(e.k) : '⬇ İndir'}</button>` : '';
+      return `<div class="erow" data-ep="${i}"><div class="n">${e.e || i + 1}</div><div class="meta" style="flex:1;min-width:0"><div class="nm">${esc(e.n)}</div>${pr && pr.d ? `<div class="bar"><i style="width:${Math.min(100, pr.t / pr.d * 100)}%"></i></div>` : ''}</div>${dlH}<button type="button" class="epplay" data-ep="${i}" title="Oynat">${svg(IC.play)}<span>İzle</span></button></div>`;
     }).join('')}`;
     $('#sheet').onclick = ev => {
       const dlBtn = ev.target.closest('[data-epdl]');
@@ -1332,6 +1335,8 @@ async function openShow(sh) {
       else if (t.dataset.act === 'close') closeModal();
       else if (t.dataset.act === 'sfav') { toggleFav(sh); draw(); }
     };
+    const fp = $('#sheet .epplay');
+    if (fp) fp.focus({ preventScroll: true });
   };
   draw();
 }
@@ -1954,7 +1959,15 @@ document.addEventListener('keydown', e => {
   if (!$('#otabar').hidden) return otaKey(e);
   const k = e.key;
   if (!$('#welcome').hidden) { if (ARROWS.includes(k)) navKey(e, [$('#welcome')]); else if (k === 'Escape') handleBack(); return; }
-  if (!$('#modal').hidden) { if (k === 'Escape') closeModal(); else if (ARROWS.includes(k)) navKey(e, [$('#sheet')]); return; }
+  if (!$('#modal').hidden) {
+    if (k === 'Escape' || k === 'BrowserBack' || k === 'Backspace') { e.preventDefault(); closeModal(); }
+    else if (ARROWS.includes(k)) navKey(e, [$('#sheet')]);
+    else if (k === 'Enter' || k === ' ' || e.keyCode === 23 || e.keyCode === 66) {
+      const el = document.activeElement;
+      if (el && $('#sheet').contains(el) && el.tagName !== 'INPUT' && el.tagName !== 'SELECT') { e.preventDefault(); el.click(); }
+    }
+    return;
+  }
   mainKey(e);
 });
 ['mousedown', 'touchstart'].forEach(ev => document.addEventListener(ev, () => { kbd = false; }, { passive: true }));
