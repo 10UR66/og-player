@@ -44,6 +44,9 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.upstream.DefaultAllocator;
 import androidx.media3.extractor.DefaultExtractorsFactory;
@@ -130,12 +133,15 @@ public class MainActivity extends BridgeActivity {
     private boolean exoSeeking = false;
     private boolean exoStartedThisItem = false;
     private boolean exoTriedAlt = false;
+    private boolean exoAllowSwVideo = false;
+    private boolean exoEmitted4kOverload = false;
     private String exoAspect = "fill";
     private String exoBufMode = "high";
     private String exoCurrentUrl = "";
     private String exoAltUrl = "";
     private String exoFmtLabel = "TS";
     private String exoResLabel = "";
+    private String exoDecLabel = "";
     private int exoRetries = 0;
     private long bufferingSinceMs = 0L;
 
@@ -146,7 +152,7 @@ public class MainActivity extends BridgeActivity {
             if (!exoActive || exoPlayer == null || !exoLive) return;
             if (exoPlayer.getPlaybackState() == Player.STATE_BUFFERING && bufferingSinceMs > 0L) {
                 long waited = System.currentTimeMillis() - bufferingSinceMs;
-                if (waited >= 9000L) {
+                if (waited >= 15000L) {
                     bufferingSinceMs = System.currentTimeMillis();
                     if (!exoStartedThisItem && !exoTriedAlt && !exoAltUrl.isEmpty()) {
                         switchToAltFormat(false);
@@ -156,7 +162,7 @@ public class MainActivity extends BridgeActivity {
                     return;
                 }
             }
-            mainHandler.postDelayed(this, 2000L);
+            mainHandler.postDelayed(this, 2500L);
         }
     };
     private final Runnable retryTask = () -> {
@@ -607,7 +613,9 @@ public class MainActivity extends BridgeActivity {
 
     private void updateTechBadge() {
         if (hudTechBadge == null) return;
-        String txt = "EXO · " + exoFmtLabel + (exoResLabel.isEmpty() ? "" : " · " + exoResLabel);
+        String txt = "EXO · " + exoFmtLabel
+            + (exoResLabel.isEmpty() ? "" : " · " + exoResLabel)
+            + (exoDecLabel.isEmpty() ? "" : " · " + exoDecLabel);
         hudTechBadge.setText(txt);
     }
 
@@ -617,9 +625,9 @@ public class MainActivity extends BridgeActivity {
         if (isLive && low.endsWith(".m3u8")) {
             b.setLiveConfiguration(
                 new MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(6000L)
-                    .setMinPlaybackSpeed(0.98f)
-                    .setMaxPlaybackSpeed(1.02f)
+                    .setTargetOffsetMs(15000L)
+                    .setMinPlaybackSpeed(1.0f)
+                    .setMaxPlaybackSpeed(1.0f)
                     .build()
             );
         }
@@ -689,13 +697,27 @@ public class MainActivity extends BridgeActivity {
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this, extractors)
             .setDataSourceFactory(httpFactory);
 
+        MediaCodecSelector hwFirstSelector = (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
+            List<MediaCodecInfo> all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+            if (mimeType == null || !mimeType.startsWith("video/") || exoAllowSwVideo || all.isEmpty()) {
+                return all;
+            }
+            List<MediaCodecInfo> hw = new ArrayList<>();
+            for (MediaCodecInfo info : all) {
+                String n = info.name != null ? info.name.toLowerCase(Locale.ROOT) : "";
+                boolean isSw = info.softwareOnly || n.startsWith("c2.android.") || n.startsWith("omx.google.");
+                if (info.hardwareAccelerated || !isSw) {
+                    hw.add(info);
+                }
+            }
+            return hw.isEmpty() ? all : hw;
+        };
+
         DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setMediaCodecSelector(hwFirstSelector)
             .setEnableDecoderFallback(true)
             .setAllowedVideoJoiningTimeMs(5000L);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            renderersFactory.forceEnableMediaCodecAsynchronousQueueing();
-        }
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
             .setAllocator(new DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
@@ -709,6 +731,24 @@ public class MainActivity extends BridgeActivity {
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .build();
+
+        exoPlayer.addAnalyticsListener(new AnalyticsListener() {
+            @Override
+            public void onVideoDecoderInitialized(EventTime eventTime, String decoderName, long initializedTimestampMs, long initializationDurationMs) {
+                String n = decoderName != null ? decoderName.toLowerCase(Locale.ROOT) : "";
+                boolean sw = n.startsWith("c2.android.") || n.startsWith("omx.google.") || n.contains("ffmpeg") || n.contains("sw");
+                exoDecLabel = sw ? "SW" : "HW";
+                updateTechBadge();
+            }
+
+            @Override
+            public void onDroppedVideoFrames(EventTime eventTime, int droppedFrames, long elapsedMs) {
+                if ("4K".equals(exoResLabel) && !exoEmitted4kOverload && droppedFrames >= 45) {
+                    exoEmitted4kOverload = true;
+                    emitExoEvent("hw4kUnsupported", new JSObject());
+                }
+            }
+        });
 
         exoPlayer.addListener(new Player.Listener() {
             @Override
@@ -759,6 +799,20 @@ public class MainActivity extends BridgeActivity {
                     exoPlayer.setPlayWhenReady(true);
                     return;
                 }
+                if ((error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                    || error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED
+                    || error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES)
+                    && !exoAllowSwVideo) {
+                    final String failedUrl = exoCurrentUrl;
+                    emitExoEvent("hw4kUnsupported", new JSObject());
+                    mainHandler.postDelayed(() -> {
+                        if (exoActive && failedUrl.equals(exoCurrentUrl) && !exoAllowSwVideo) {
+                            exoAllowSwVideo = true;
+                            reconnectLiveStream();
+                        }
+                    }, 500L);
+                    return;
+                }
                 if (exoLive && !exoStartedThisItem && !exoTriedAlt && !exoAltUrl.isEmpty()) {
                     switchToAltFormat(false);
                     return;
@@ -801,7 +855,10 @@ public class MainActivity extends BridgeActivity {
         exoRetries = 0;
         exoStartedThisItem = false;
         exoTriedAlt = false;
+        exoAllowSwVideo = false;
+        exoEmitted4kOverload = false;
         exoResLabel = "";
+        exoDecLabel = "";
         exoFmtLabel = detectFmtLabel(url);
         bufferingSinceMs = System.currentTimeMillis();
         updateTechBadge();
