@@ -79,7 +79,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '3.4.2';
+const APP_VER = '3.4.3';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 
 const store = {};        // pid -> {items, shows}
