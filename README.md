@@ -57,6 +57,6 @@ Android'de http (şifresiz) yayınlar için `AndroidManifest.xml` içindeki `<ap
 - [Android (telefon ve TV kutusu)](https://raw.githubusercontent.com/10UR66/og-player/indir/OG-Player.apk)
 - [Windows](https://raw.githubusercontent.com/10UR66/og-player/indir/OG-Player.exe)
 
-## Yenilikler (v3.5.1)
+## Yenilikler (v3.5.2)
 - Telefon ve TV kutusu için yeni Tüm kanallar, Filmler ve Diziler sayfaları
 - Uygulama tam ekran çalışır, çıkmadan önce sorar

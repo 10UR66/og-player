@@ -79,7 +79,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860 && innerHeight > 640;
-const APP_VER = '3.5.1';
+const APP_VER = '3.5.2';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 
 const store = {};        // pid -> {items, shows}
@@ -1531,6 +1531,8 @@ const OTA_BASE = 'https://raw.githubusercontent.com/10UR66/og-player/main/ota/';
 const REL_URL = 'https://github.com/10UR66/og-player/releases/latest';
 const cmpVer = (a, b) => { a = String(a).split('.'); b = String(b).split('.'); for (let i = 0; i < 3; i++) { const d = (+a[i] || 0) - (+b[i] || 0); if (d) return d; } return 0; };
 let otaBusy = false, otaInfo = null;
+/* bilgisayarda .exe, telefonda .apk */
+const otaDosya = () => { const u = otaInfo && otaInfo.apk; return !u ? REL_URL : /Electron|Windows/i.test(navigator.userAgent) ? u.replace(/\.apk$/, '.exe') : u; };
 function runOtaAction(a) {
   const b = $('#otabar');
   if (b) b.hidden = true;
@@ -1539,7 +1541,7 @@ function runOtaAction(a) {
     busy('Yeni sürüm indiriliyor…');
     Capacitor.Plugins.OGNative.installApk({ url: otaInfo.apk }).catch(() => { busy(false); openExternal(REL_URL); });
   } else if (a === 'open') {
-    openExternal((otaInfo && otaInfo.apk) || REL_URL);
+    openExternal(otaDosya());
   }
 }
 function otaBar(kind, j) {
@@ -1549,7 +1551,7 @@ function otaBar(kind, j) {
     const canAuto = hasApkInstaller && j && j.apk;
     b.innerHTML = canAuto
       ? `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button type="button" class="btn" data-ota="apk">Hemen İndir ve Kur</button><button type="button" class="btn sec" data-ota="later">Sonra</button>`
-      : `<span>Yeni uygulama sürümü <b>v${esc(j.ver)}</b> çıktı. Kurulum dosyasını indirmen gerekiyor.</span><button type="button" class="btn" data-ota="open">İndirme sayfası</button><button type="button" class="btn sec" data-ota="later">Sonra</button>`;
+      : `<span>Yeni uygulama sürümü <b>v${esc(j.ver)}</b> çıktı. Kurulum dosyasını indirmen gerekiyor.</span><button type="button" class="btn" data-ota="open">İndir</button><button type="button" class="btn sec" data-ota="later">Sonra</button>`;
   } else {
     b.innerHTML = `<span>Yeni sürüm <b>v${esc(j.ver)}</b> hazır${j.note ? ' · ' + esc(j.note) : ''}</span><button type="button" class="btn" data-ota="apply">Güncelle</button><button type="button" class="btn sec" data-ota="later">Sonra</button>`;
   }
@@ -1592,7 +1594,7 @@ document.addEventListener('click', e => {
     $('#otabar').hidden = true;
     busy('Yeni sürüm indiriliyor…');
     Capacitor.Plugins.OGNative.installApk({ url: otaInfo.apk }).catch(() => { busy(false); openExternal(REL_URL); });
-  } else if (a === 'open') { $('#otabar').hidden = true; openExternal(/Electron/i.test(navigator.userAgent) && otaInfo && otaInfo.apk ? otaInfo.apk.replace(/\.apk$/, '.exe') : (otaInfo && otaInfo.apk) || REL_URL); }
+  } else if (a === 'open') { $('#otabar').hidden = true; openExternal(otaDosya()); }
   else $('#otabar').hidden = true;
 });
 setTimeout(() => { try { localStorage.setItem('og.ota.n', '0'); if (!window.__ogOta && !localStorage.getItem('og.ota.v')) idb.del('ota:html'); } catch { } }, 5000);
