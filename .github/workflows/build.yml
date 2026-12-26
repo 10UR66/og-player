@@ -35,6 +35,9 @@ jobs:
           cp android-custom/MainActivity.java android/app/src/main/java/tr/onur/ogplayer/MainActivity.java
           G=android/app/build.gradle
           sed -i 's#implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"#implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"\n    implementation "androidx.media3:media3-exoplayer:1.4.1"\n    implementation "androidx.media3:media3-exoplayer-hls:1.4.1"\n    implementation "androidx.media3:media3-datasource:1.4.1"\n    implementation "androidx.media3:media3-ui:1.4.1"#' $G
+          sed -i 's/android:launchMode="singleTask"/android:screenOrientation="sensorLandscape" android:launchMode="singleTask"/' $M
+          V=$(node -p "require('./package.json').version")
+          sed -i "s/versionCode 1$/versionCode $(echo $V | tr -d .)/;s/versionName \"1.0\"/versionName \"$V\"/" $G
       - run: npx cap sync android
       - name: APK derle
         working-directory: android

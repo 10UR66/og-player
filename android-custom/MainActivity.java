@@ -378,7 +378,7 @@ public class MainActivity extends BridgeActivity {
         tv.setFocusable(true);
         tv.setOnFocusChangeListener((v, hasFocus) -> {
             gd.setStroke(dp(hasFocus ? 2 : 1), hasFocus ? Color.WHITE : Color.parseColor("#33FFFFFF"));
-            gd.setColor(hasFocus ? Color.parseColor("#3B82F6") : bgColor);
+            gd.setColor(hasFocus ? Color.parseColor("#FF5A3C") : bgColor);
         });
         tv.setOnClickListener(v -> {
             if (exoHudVisible) resetHudTimer();
@@ -440,12 +440,12 @@ public class MainActivity extends BridgeActivity {
         LinearLayout errBtns = new LinearLayout(this);
         errBtns.setOrientation(LinearLayout.HORIZONTAL);
         errBtns.setGravity(Gravity.CENTER);
-        errBtns.addView(makePillBtn("Tekrar Dene", Color.parseColor("#2563EB"), v -> {
+        errBtns.addView(makePillBtn("Tekrar Dene", Color.parseColor("#F0403F"), v -> {
             exoErrBox.setVisibility(View.GONE);
             exoRetries = 0;
             reconnectLiveStream();
         }));
-        errBtns.addView(makePillBtn("TS ⇄ HLS", Color.parseColor("#1D4ED8"), v -> switchToAltFormat(true)));
+        errBtns.addView(makePillBtn("TS ⇄ HLS", Color.parseColor("#C92F45"), v -> switchToAltFormat(true)));
         errBtns.addView(makePillBtn("Kapat", Color.parseColor("#33FFFFFF"), v -> {
             setWebViewHidden(false);
             emitExoEvent("close", makePosObj());
@@ -518,7 +518,7 @@ public class MainActivity extends BridgeActivity {
 
         btnFmt = makePillBtn("TS ⇄ HLS", Color.parseColor("#44000000"), v -> switchToAltFormat(true));
         topBar.addView(btnFmt);
-        btnDl = makePillBtn("⬇ İndir", Color.parseColor("#2563EB"), v -> {
+        btnDl = makePillBtn("⬇ İndir", Color.parseColor("#F0403F"), v -> {
             btnDl.setText("⏳ Sırada");
             emitExoEvent("dlCurrent", new JSObject());
         });
@@ -619,7 +619,7 @@ public class MainActivity extends BridgeActivity {
         btnBack10 = makePillBtn("-10 sn", Color.parseColor("#33FFFFFF"), v -> {
             if (exoPlayer != null) exoPlayer.seekTo(Math.max(0, exoPlayer.getCurrentPosition() - 10000L));
         });
-        btnPlayPause = makePillBtn("⏸ Duraklat", Color.parseColor("#2563EB"), v -> togglePlayPause());
+        btnPlayPause = makePillBtn("⏸ Duraklat", Color.parseColor("#F0403F"), v -> togglePlayPause());
         btnFwd10 = makePillBtn("+10 sn", Color.parseColor("#33FFFFFF"), v -> {
             if (exoPlayer != null) exoPlayer.seekTo(exoPlayer.getCurrentPosition() + 10000L);
         });
@@ -684,7 +684,7 @@ public class MainActivity extends BridgeActivity {
         zapBadgeNo.setMinWidth(dp(34));
         zapBadgeNo.setPadding(dp(8), dp(6), dp(8), dp(6));
         GradientDrawable noBg = new GradientDrawable();
-        noBg.setColor(Color.parseColor("#3B82F6"));
+        noBg.setColor(Color.parseColor("#FF5A3C"));
         noBg.setCornerRadius(dp(8));
         zapBadgeNo.setBackground(noBg);
         LinearLayout.LayoutParams znLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1466,7 +1466,7 @@ public class MainActivity extends BridgeActivity {
             if (controller != null) {
                 controller.show(WindowInsetsCompat.Type.systemBars());
             }
-            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         }
     }
 

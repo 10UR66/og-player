@@ -57,7 +57,7 @@ function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.h
 function busy(msg) { const b = $('#busy'); if (!msg) { b.hidden = true; return; } $('#busyt').textContent = msg; b.hidden = false; }
 
 /* ============ durum ============ */
-const S = Object.assign({ theme: 'dark', engine: 'auto', xfmt: 'm3u8', aspect: 'fill', buf: 'high', epgAuto: true, proxy: '', fsOpen: true, portal: '', skin: '', fx: 'on', ota: 'on' }, LS.get('st', {}));
+const S = Object.assign({ theme: 'dark', engine: 'auto', xfmt: 'm3u8', aspect: 'fill', buf: 'high', epgAuto: true, proxy: '', fsOpen: true, skin: '', fx: 'on', ota: 'on', homebg: 'on' }, LS.get('st', {}));
 const DEFAULT_SKIN = 'v28', FORCE_SKIN = 'v28';
 S.skin = FORCE_SKIN;
 if (!S._v12) { S.aspect = 'fill'; S.buf = 'high'; S._v12 = 1; LS.set('st', S); }
@@ -79,11 +79,9 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860;
-const APP_VER = '2.6.2';
+const APP_VER = '3.4.2';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
-// Dağıtım için: portal adresini buraya yazarsan uygulama ilk açılışta ayarsız hazır gelir.
-const DEFAULT_PORTAL = '';
-const portalUrl = () => (S.portal || DEFAULT_PORTAL || '').trim();
+
 const store = {};        // pid -> {items, shows}
 const epgData = {};      // pid -> {p:{id:[[s,e,t]]}, names:{norm:id}}
 let data = { live: [], movie: [], series: [] };
@@ -183,38 +181,51 @@ function groupSeries(eps, pid) {
 }
 const normHost = h => { h = h.trim().replace(/\/+$/, ''); if (!/^https?:\/\//i.test(h)) h = 'http://' + h; return h; };
 
-/* ---- portal: kullanıcı adı + şifre ile giriş, sağlayıcı adresi değişince otomatik güncelleme ---- */
+/* ---- sunucuya giriş ---- */
 const withTimeout = (pr, ms) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('Zaman aşımı: sunucu yanıt vermedi.')), ms))]);
-async function fetchPortal(url) {
-  const u = url + (url.includes('?') ? '&' : '?') + '_=' + Date.now();
-  const j = JSON.parse(decode(await withTimeout(netGet(u), 15000)));
-  return j;
-}
-function portalHosts(j, user) {
-  let l = (j.accounts && j.accounts[user] && (j.accounts[user].servers || j.accounts[user].server)) || j.servers || j.hosts || j.server || [];
-  if (!Array.isArray(l)) l = [l];
-  return l.map(x => String(x || '').trim()).filter(Boolean);
-}
-async function syncPortal(p) {
-  const x = p.xt, url = x.portal; if (!url) return false;
-  try { const hs = portalHosts(await fetchPortal(url), x.user); if (hs.length) { x.hosts = hs; savePl(); return true; } }
-  catch (e) { console.warn('portal', e); }
-  return false;
-}
 const xtProbe = async (base, user, pass) => JSON.parse(decode(await withTimeout(netGet(`${base}/player_api.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}`), 15000)));
+/* sağlayıcı adresteki numarayı değiştirirse (sunucu1 → sunucu2) yenisini ara.
+   Şifre yalnızca aynı ana alan adına gönderilir; ana adın kendisi değişiyorsa önce sorulur. */
+const scanAt = {};
+function hostVariants(host) {
+  let u; try { u = new URL(normHost(host)); } catch { return null; }
+  const L = u.hostname.split('.'); if (/^[\d.]+$/.test(u.hostname) || L.length < 2) return null;
+  const root = L.length > 2 && /^(com|net|org|co|gen|web|info)$/.test(L[L.length - 2]) && L[L.length - 1].length === 2 ? 3 : 2;
+  let at = -1; for (let i = 0; i < L.length - root + 1; i++) if (/\d/.test(L[i])) { at = i; break; }
+  if (at < 0) return null;
+  const m = /^(.*?)(\d+)(\D*)$/.exec(L[at]); if (!m || m[2].length > 4) return null;
+  const n = +m[2], list = [1, 2, 3, 4, 5, 6, -1, -2].map(d => n + d).filter(v => v >= 0).map(v => { const q = L.slice(); q[at] = m[1] + String(v).padStart(m[2].length, '0') + m[3]; return `${u.protocol}//${q.join('.')}${u.port ? ':' + u.port : ''}`; });
+  return { list, same: at < L.length - root };
+}
+async function scanHost(p) {
+  const x = p.xt, v = x.host && hostVariants(x.host); if (!v || Date.now() - (scanAt[p.id] || 0) < 60000) return null; scanAt[p.id] = Date.now();
+  const ask = async (b, q) => { try { return JSON.parse(decode(await withTimeout(netGet(`${b}/player_api.php${q}`), 8000))); } catch { return null; } };
+  const auth = `?username=${encodeURIComponent(x.user)}&password=${encodeURIComponent(x.pass)}`, okj = j => j && j.user_info && +j.user_info.auth === 1;
+  for (let i = 0; i < v.list.length; i += 4) {
+    const g = v.list.slice(i, i + 4), r = await Promise.all(g.map(b => ask(b, v.same ? auth : '')));
+    for (let k = 0; k < g.length; k++) {
+      if (v.same) { if (okj(r[k])) return { host: g[k], info: r[k] }; continue; }
+      if (!r[k] || !r[k].user_info) continue;
+      if (!confirm(`Eski sunucu yanıt vermiyor. Şu adres yanıt veriyor:\n\n${g[k]}\n\nSağlayıcın bu adrese mi geçti? Tamam dersen kullanıcı adın ve şifren bu adrese gönderilir.`)) return null;
+      const j = await ask(g[k], auth); if (okj(j)) return { host: g[k], info: j };
+    }
+  }
+  return null;
+}
 async function pickHost(p) {
-  const x = p.xt; if (x.portal) await syncPortal(p);
+  const x = p.xt;
   const c = [], add = h => { h = (h || '').trim(); if (h && !c.some(y => normHost(y).toLowerCase() === normHost(h).toLowerCase())) c.push(h); };
-  if (x.portal) { (x.hosts || []).forEach(add); add(x.host); } else add(x.host);
-  if (!c.length) throw new Error('Sunucu adresi bulunamadı. Portal adresini kontrol et.');
+  add(x.host); add(x.alt); (x.hosts || []).forEach(add);
+  if (!c.length) throw new Error('Sunucu adresi bulunamadı. Adresi kontrol et.');
   let authErr = null, netErr = null;
   for (const h of c) {
     try {
       const j = await xtProbe(normHost(h), x.user, x.pass);
-      if (j && j.user_info && +j.user_info.auth === 1) return { host: h, info: j };
+      if (j && j.user_info && +j.user_info.auth === 1) { const s = j.server_info; if (s && s.url && /^[\w.-]+\.[a-z]{2,}$/i.test(s.url)) x.alt = `${s.server_protocol === 'https' ? 'https' : 'http'}://${s.url}:${s.server_protocol === 'https' ? s.https_port || 443 : s.port || 80}`; return { host: h, info: j }; }
       authErr = new Error('Giriş başarısız: kullanıcı adı veya şifre hatalı.');
     } catch (e) { netErr = e; }
   }
+  if (!authErr) { const f = await scanHost(p); if (f) return f; }
   throw authErr || netErr;
 }
 function applyHost(p, host) {
@@ -239,7 +250,7 @@ async function loadXtream(p) {
   const cm = arr => { const m = {}; (arr || []).forEach(c => m[c.category_id] = c.category_name); return m; };
   const lcm = cm(lc), vcm = cm(vc), scm = cm(sc), items = [], shows = [], pid = p.id;
   const eu = encodeURIComponent(user), ep = encodeURIComponent(pass);
-  (lsx || []).forEach(x => items.push({ k: pid + ':l' + x.stream_id, n: x.name, l: x.stream_icon || '', g: lcm[x.category_id] || 'Diğer', t: x.epg_channel_id || '', u: `${base}/live/${eu}/${ep}/${x.stream_id}`, xl: 1, kind: 'live', pid }));
+  (lsx || []).forEach(x => items.push({ k: pid + ':l' + x.stream_id, n: x.name, l: x.stream_icon || '', g: lcm[x.category_id] || 'Diğer', t: x.epg_channel_id || '', u: `${base}/live/${eu}/${ep}/${x.stream_id}`, xl: 1, kind: 'live', pid, ar: +x.tv_archive ? (+x.tv_archive_duration || 1) : 0 }));
   (vsx || []).forEach(x => items.push({ k: pid + ':v' + x.stream_id, n: x.name, l: x.stream_icon || '', g: vcm[x.category_id] || 'Diğer', u: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}`, kind: 'movie', pid }));
   (ssx || []).forEach(x => shows.push({ kind: 'show', k: pid + ':x' + x.series_id, n: x.name, l: x.cover || '', g: scm[x.category_id] || 'Diğer', pid, x: x.series_id, eps: null }));
   const ui = info.user_info; return { base, items, shows, uinfo: { exp: +ui.exp_date || 0, status: ui.status || '', max: ui.max_connections || '', act: ui.active_cons || '' }, epg: `${base}/xmltv.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}` };
@@ -410,7 +421,7 @@ function renderNav() {
 }
 function renderCats() {
   const c = $('#cats');
-  if (NOCAT.includes(tab)) { c.style.display = 'none'; return; } c.style.display = '';
+  if (NOCAT.includes(tab) || tab === 'home') { c.style.display = 'none'; return; } c.style.display = '';
   const kind = tab === 'series' ? 'series' : tab === 'movie' ? 'movie' : 'live';
   const tot = data[tab].length, fc = data[tab].filter(x => favs.has(x.k)).length;
   const cn = contList([kind]).length;
@@ -723,13 +734,38 @@ function openModal(html) { if (P.mini && P.exoActive) stopMini(); $('#sheet').in
 function closeModal() { dlModalOpen = false; $('#modal').hidden = true; $('#sheet').innerHTML = ''; updateDlBar(); }
 function openLists() {
   openModal(`<h2>Listelerim<button class="ib" data-act="close">${svg(IC.close)}</button></h2>
-  ${playlists.length ? playlists.map(p => `<div class="pli"><div class="meta"><div class="nm">${esc(p.name)}</div><div class="sub">${p.type === 'xtream' ? 'Xtream' : p.url ? 'M3U bağlantısı' : 'M3U dosyası'} · ${nf(p.count)} içerik · ${p.updated ? new Date(p.updated).toLocaleString('tr-TR') : '—'}</div></div><div class="acts"><button class="btn sec sm" data-rf="${p.id}">Yenile</button><button class="btn bad sm" data-rm="${p.id}">Sil</button></div></div>`).join('') : '<div class="sub">Henüz liste yok.</div>'}
+  ${playlists.length ? playlists.map(p => `<div class="pli"><div class="meta"><div class="nm">${esc(p.name)}</div><div class="sub">${p.type === 'xtream' ? 'Xtream' : p.url ? 'M3U bağlantısı' : 'M3U dosyası'} · ${nf(p.count)} içerik · ${p.updated ? new Date(p.updated).toLocaleString('tr-TR') : '—'}</div></div><div class="acts"><button class="btn sec sm" data-ad="${p.id}">Düzenle</button><button class="btn sec sm" data-rf="${p.id}">Yenile</button><button class="btn bad sm" data-rm="${p.id}">Sil</button></div></div>`).join('') : '<div class="sub">Henüz liste yok.</div>'}
   <button class="btn" data-act="addnew" style="width:100%;margin-top:10px">＋ Yeni liste ekle</button>`);
   $('#sheet').onclick = ev => {
     const t = ev.target.closest('button'); if (!t) return;
     if (t.dataset.rf) { const p = playlists.find(x => x.id === t.dataset.rf); busy('Liste yenileniyor…'); refreshPlaylist(p).then(() => { rebuild(); toast('Liste yenilendi'); loadEpg(p, true); openLists(); }).catch(e => toast(e.message, 6000)).finally(() => busy(false)); return; }
+    if (t.dataset.ad) return editPl(playlists.find(x => x.id === t.dataset.ad));
     if (t.dataset.rm) { if (confirm('Bu liste silinsin mi?')) removePlaylist(t.dataset.rm).then(() => { if (!playlists.length) { closeModal(); showLogin(false); } else openLists(); }); return; }
     if (t.dataset.act === 'close') closeModal(); else if (t.dataset.act === 'addnew') { closeModal(); showLogin(true); }
+  };
+}
+function editPl(p) {
+  const x = p.type === 'xtream' ? p.xt : null, F = (id, l, v, ph = '', t = 'text') => `<div class="fld"><label for="${id}">${l}</label><input id="${id}" type="${t}" value="${esc(v || '')}" placeholder="${esc(ph)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`;
+  openModal(`<h2>Listeyi düzenle<button class="ib" data-act="close">${svg(IC.close)}</button></h2>
+  ${F('ed_n', 'Liste adı', p.name)}${x ? F('ed_h', 'Sunucu adresi', x.host, 'http://adres.com:8080', 'url') + F('ed_u', 'Kullanıcı adı', x.user) + F('ed_p', 'Şifre', '', 'Değişmediyse boş bırak', 'password') : p.url ? F('ed_l', 'M3U bağlantısı', p.url, 'http://…/liste.m3u', 'url') : ''}
+  <button class="btn" data-act="edok" style="width:100%">Kaydet</button>`);
+  const val = id => ($('#' + id) ? $('#' + id).value : '').trim();
+  $('#sheet').onclick = async ev => {
+    const t = ev.target.closest('button'); if (!t) return; if (t.dataset.act === 'close') return openLists(); if (t.dataset.act !== 'edok' || t.disabled) return;
+    const n = val('ed_n') || p.name, h = val('ed_h'), u = val('ed_u'), pw = $('#ed_p') ? $('#ed_p').value : '', l = val('ed_l');
+    if (x && (!h || !u)) return toast('Sunucu adresi ve kullanıcı adı boş kalamaz', 4000);
+    const chg = x ? normHost(h) !== normHost(x.host || 'x') || u !== x.user || (pw && pw !== x.pass) : p.url && l && l !== p.url, old = x ? { ...x } : p.url;
+    t.disabled = true; busy(chg ? 'Yeni bilgiler deneniyor…' : 'Kaydediliyor…');
+    try {
+      if (chg && x) {
+        const np = pw || x.pass, j = await xtProbe(normHost(h), u, np).catch(() => { throw new Error('Bu adrese ulaşılamadı. Adresi kontrol et.'); });
+        if (!j || !j.user_info || +j.user_info.auth !== 1) throw new Error('Bu adres kullanıcı adını ya da şifreyi kabul etmedi.');
+        applyHost(p, h); x.user = u; x.pass = np;
+      } else if (chg) p.url = l;
+      if (chg) { await refreshPlaylist(p); rebuild(); loadEpg(p, true); }
+      p.name = n; savePl(); renderPlSel(); if (tab === 'home') renderHome(); openLists(); toast('Kaydedildi');
+    } catch (e) { if (x) { Object.keys(x).forEach(k => delete x[k]); Object.assign(x, old); } else if (chg) p.url = old; savePl(); t.disabled = false; toast('Kaydedilmedi: ' + e.message, 6000); }
+    finally { busy(false); }
   };
 }
 function openSettings() {
@@ -744,7 +780,7 @@ function openSettings() {
   <div class="fld"><label>Varsayılan görüntü oranı</label>${sel('s_aspect', S.aspect, [['fill', 'Tam ekran (ekranı kapla)'], ['cover', 'Doldur (orantılı kırp)'], ['contain', '16:9 (sığdır)']])}</div>
   <div class="fld"><label>Oynatıcıyı tam ekran aç</label>${sel('s_fs', S.fsOpen ? '1' : '0', [['1', 'Evet'], ['0', 'Hayır']])}</div>
   <div class="fld"><label>Program rehberini otomatik güncelle</label>${sel('s_epg', S.epgAuto ? '1' : '0', [['1', 'Evet'], ['0', 'Hayır']])}</div>
-  <div class="fld"><label>Portal adresi (sunucu adresini otomatik güncellemek için)</label><input id="s_portal" value="${esc(S.portal)}" placeholder="https://…/portal.json"></div>
+
   <div class="fld"><label>CORS vekili (yalnızca tarayıcıda, isteğe bağlı)</label><input id="s_proxy" value="${esc(S.proxy)}" placeholder="https://vekil.ornek.com/?url="></div>
   <h3>Uygulama güncellemesi</h3>
   <div class="fld"><label>Sürüm: v${APP_VER}${NATIVE_VER !== APP_VER ? ' (kabuk v' + NATIVE_VER + ')' : ''}</label>${sel('s_ota', S.ota, [['on', 'Yeni sürümü otomatik denetle'], ['off', 'Otomatik denetleme kapalı']])}</div>
@@ -763,22 +799,19 @@ function openSettings() {
   $('#sheet').onchange = ev => {
     const id = ev.target.id; if (!id || !id.startsWith('s_')) return;
     S.theme = $('#s_theme').value; S.engine = $('#s_engine').value; S.buf = $('#s_buf').value; S.xfmt = $('#s_xfmt').value; S.aspect = $('#s_aspect').value;
-    S.ota = $('#s_ota').value; S.fsOpen = $('#s_fs').value === '1'; S.epgAuto = $('#s_epg').value === '1'; S.proxy = $('#s_proxy').value.trim(); const np = $('#s_portal').value.trim(); if (np !== S.portal) { S.portal = np; if (np) { playlists.forEach(p => { if (p.type === 'xtream' && !p.xt.portal) p.xt.portal = np; }); savePl(); playlists.forEach(p => { if (p.type === 'xtream') refreshXtInfo(p); }); } } saveSt(); applyTheme();
+    S.ota = $('#s_ota').value; S.fsOpen = $('#s_fs').value === '1'; S.epgAuto = $('#s_epg').value === '1'; S.proxy = $('#s_proxy').value.trim(); saveSt(); applyTheme();
   };
 }
 
 /* ---- giriş / liste ekleme ekranı ---- */
 let lmode = 'ac', lfile = null;
-const LMODES = [['ac', 'Hesap'], ['xt', 'Xtream'], ['url', 'M3U'], ['file', 'Dosya']];
+const LMODES = [['ac', 'Hesap'], ['url', 'M3U'], ['file', 'Dosya']];
 const fl = (id, ic, ph, type = 'text') => `<label class="fl">${svg(ic)}<input id="${id}" type="${type}" placeholder="${ph}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
 function loginFields() {
   let h = fl('l_name', IC.label, 'Liste adı');
   if (lmode === 'ac') {
-    const hasP = !!portalUrl();
     h += fl('l_user', IC.person, 'Kullanıcı adı') + `<label class="fl">${svg(IC.lock)}<input id="l_pass" type="password" placeholder="Şifre" autocomplete="off"><button type="button" class="eye" data-w="eye">${svg(IC.eye)}</button></label>`;
-    const pf = `<label class="fl">${svg(IC.link)}<input id="l_portal" type="url" placeholder="Portal adresi  (https://…/portal.json)" value="${esc(portalUrl())}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
-    if (!hasP) h += pf;
-    h += `<details class="adv"><summary>Gelişmiş</summary>${hasP ? pf : ''}${fl('l_host', IC.dns, 'Yedek sunucu adresi — isteğe bağlı', 'url')}${fl('l_epg', IC.list, 'Program rehberi (XMLTV) adresi — isteğe bağlı', 'url')}</details>`;
+    h += fl('l_host', IC.dns, 'Sunucu adresi  (http://adres.com:8080)', 'url');
     return h;
   }
   if (lmode === 'xt') h += fl('l_user', IC.person, 'Kullanıcı adı') + `<label class="fl">${svg(IC.lock)}<input id="l_pass" type="password" placeholder="Şifre" autocomplete="off"><button type="button" class="eye" data-w="eye">${svg(IC.eye)}</button></label>` + fl('l_host', IC.dns, 'Sunucu adresi  (http://adres.com:8080)', 'url');
@@ -791,7 +824,7 @@ function showLogin(canClose) {
   lmode = 'ac'; lfile = null; const w = $('#welcome'); w.hidden = false;
   w.innerHTML = `<div class="wwrap"><div class="wbrand">${logoSvg(112)}<div class="wname">OG <b>PLAYER</b></div><div class="wsub">Size ait TV oynatıcısı</div></div>
   <div class="wcard">${canClose ? `<button class="ib wclose" data-w="close">${svg(IC.close)}</button>` : ''}
-  <h2>${canClose ? 'Yeni liste ekle' : 'Hesabınıza giriş yapın'}</h2><p>${canClose ? 'Eklemek istediğin liste türünü seç.' : 'Kullanıcı adı ve şifrenizle girin; sunucu adresi değişse bile uygulama kendini günceller.'}</p>
+  <h2>${canClose ? 'Yeni liste ekle' : 'Hesabınıza giriş yapın'}</h2><p>${canClose ? 'Eklemek istediğin liste türünü seç.' : 'Kullanıcı adını, şifreni ve sağlayıcının verdiği sunucu adresini yaz.'}</p>
   <div class="seg" id="lseg">${LMODES.map(([k, n]) => `<button data-w="m:${k}" class="${k === lmode ? 'on' : ''}">${n}</button>`).join('')}</div>
   <div id="lfields">${loginFields()}</div>
   <button class="btn wbtn" id="l_go" data-w="go" disabled>Giriş yap</button>
@@ -801,7 +834,7 @@ function hideLogin() { const w = $('#welcome'); w.hidden = true; w.innerHTML = '
 const lv = id => ($('#' + id) ? $('#' + id).value : '').trim();
 function loginValid() {
   let ok;
-  if (lmode === 'ac') ok = lv('l_user') && $('#l_pass').value && (/^https?:\/\//i.test(lv('l_portal') || portalUrl()) || lv('l_host'));
+  if (lmode === 'ac') ok = lv('l_user') && $('#l_pass').value && lv('l_host');
   else if (lmode === 'xt') ok = lv('l_user') && $('#l_pass').value && lv('l_host');
   else if (lmode === 'url') ok = /^https?:\/\//i.test(lv('l_url'));
   else ok = !!lfile;
@@ -810,8 +843,7 @@ function loginValid() {
 async function loginGo() {
   const name = lv('l_name'), epg = lv('l_epg');
   if (lmode === 'ac') {
-    const portal = (lv('l_portal') || portalUrl()); if (portal && portal !== S.portal) { S.portal = portal; saveSt(); }
-    return addPlaylist({ type: 'xtream', name: name || 'Hesabım', xt: { host: lv('l_host'), user: lv('l_user'), pass: $('#l_pass').value, portal }, epg });
+    return addPlaylist({ type: 'xtream', name: name || 'Hesabım', xt: { host: lv('l_host'), user: lv('l_user'), pass: $('#l_pass').value }, epg });
   }
   if (lmode === 'xt') return addPlaylist({ type: 'xtream', name: name || 'Xtream', xt: { host: lv('l_host'), user: lv('l_user'), pass: $('#l_pass').value }, epg });
   if (lmode === 'url') return addPlaylist({ type: 'm3u', name: name || 'M3U Listesi', url: lv('l_url'), epg });
@@ -953,7 +985,7 @@ function failover(reason) {
   const streamUrl = (eng !== 'native' && nativeProxy && /^https?:\/\//i.test(rawUrl)) ? (nativeProxy + encodeURIComponent(rawUrl)) : rawUrl;
   P.wd = setTimeout(() => { if (!P.playing) failover('Yayın zamanında başlamadı'); }, 25000);
   try {
-    if (eng === 'native') { V.src = rawUrl; V.play().catch(() => { }); }
+    if (eng === 'native') { V.src = rawUrl; resume(); V.play().catch(() => { }); }
     else if (eng === 'hls') {
       if (!window.Hls || !Hls.isSupported()) return failover();
       const bf = S.buf === 'low'
@@ -1065,7 +1097,7 @@ function closePlayer() { if (history.state && history.state.p) history.back(); e
 function saveExoProgress(pos, dur) {
   const it = P.item; if (!it || P.live || !isFinite(dur) || dur < 30) return;
   if (pos < 5 && !prog[it.k]) return;
-  prog[it.k] = { t: pos, d: dur, ts: Date.now(), n: it.n, u: it.u, l: it.l || '', kind: it.kind, pid: it.pid };
+  prog[it.k] = { t: pos, d: dur, ts: Date.now(), n: it.n, u: it.u, l: it.l || '', kind: it.kind, pid: it.pid, sk: it.sk || (prog[it.k] || {}).sk };
   const ks = Object.keys(prog); if (ks.length > 600) ks.sort((a, b) => prog[a].ts - prog[b].ts).slice(0, ks.length - 500).forEach(k => delete prog[k]);
   LS.set('pg', prog);
 }
@@ -1119,7 +1151,7 @@ V.addEventListener('pause', () => { setPlayIcon(); showUi(); });
 V.addEventListener('play', setPlayIcon);
 V.addEventListener('volumechange', () => { setVolIcon(); $('#pvol').value = V.muted ? 0 : V.volume; });
 V.addEventListener('error', () => { if (P.engine === 'native' || !P.hls && !P.mp) failover(); });
-V.addEventListener('ended', () => { saveProgress(true); if (P.item && P.item.kind === 'series' && P.qi < P.queue.length - 1) { toast('Sonraki bölüm başlıyor…'); setTimeout(() => step(1), 1200); } });
+V.addEventListener('ended', () => { saveProgress(true); if (window.pcNext && window.pcNext()) return; if (P.item && P.item.kind === 'series' && P.qi < P.queue.length - 1) { toast('Sonraki bölüm başlıyor…'); setTimeout(() => step(1), 1200); } });
 V.addEventListener('timeupdate', () => {
   if (!isFinite(V.duration) || P.live) { $('#ptime').textContent = ''; return; }
   $('#ptime').textContent = fmt(V.currentTime); $('#pdur').textContent = fmt(V.duration);
@@ -1318,6 +1350,7 @@ function playerKey(e) {
 }
 function otaKey(e) {
   const k = e.key, kc = e.keyCode, el = document.activeElement, b = $('#otabar');
+  if (el && /INPUT|TEXTAREA/.test(el.tagName) && !b.contains(el) && k !== 'Escape' && k !== 'BrowserBack') return;
   if (k === 'Escape' || k === 'BrowserBack' || k === 'Backspace') { e.preventDefault(); b.hidden = true; return; }
   if (ARROWS.includes(k)) {
     if (!el || !b.contains(el)) { const f = b.querySelector('.btn'); if (f) { e.preventDefault(); f.focus(); } return; }
@@ -1337,6 +1370,9 @@ document.addEventListener('keydown', e => {
   const k = e.key;
   if (!$('#welcome').hidden) { if (ARROWS.includes(k)) navKey(e, [$('#welcome')]); else if (k === 'Escape') handleBack(); return; }
   if (!$('#modal').hidden) {
+    const ae = document.activeElement, yaz = ae && $('#sheet').contains(ae) && /INPUT|TEXTAREA/.test(ae.tagName);
+    if (yaz && (k === 'Backspace' || k === 'ArrowLeft' || k === 'ArrowRight')) return; /* kutuda yazarken silme ve imleç tuşları kutunundur */
+    if (yaz && k === 'Enter') { const b = $('#sheet [data-act=edok]'); if (b) { e.preventDefault(); b.click(); } return; }
     if (k === 'Escape' || k === 'BrowserBack' || k === 'Backspace') { e.preventDefault(); closeModal(); }
     else if (ARROWS.includes(k)) navKey(e, [$('#sheet')]);
     else if (k === 'Enter' || k === ' ' || e.keyCode === 23 || e.keyCode === 66) {
@@ -1556,7 +1592,7 @@ document.addEventListener('click', e => {
     $('#otabar').hidden = true;
     busy('Yeni sürüm indiriliyor…');
     Capacitor.Plugins.OGNative.installApk({ url: otaInfo.apk }).catch(() => { busy(false); openExternal(REL_URL); });
-  } else if (a === 'open') { $('#otabar').hidden = true; openExternal((otaInfo && otaInfo.apk) || REL_URL); }
+  } else if (a === 'open') { $('#otabar').hidden = true; openExternal(/Electron/i.test(navigator.userAgent) && otaInfo && otaInfo.apk ? otaInfo.apk.replace(/\.apk$/, '.exe') : (otaInfo && otaInfo.apk) || REL_URL); }
   else $('#otabar').hidden = true;
 });
 setTimeout(() => { try { localStorage.setItem('og.ota.n', '0'); if (!window.__ogOta && !localStorage.getItem('og.ota.v')) idb.del('ota:html'); } catch { } }, 5000);
@@ -1778,7 +1814,7 @@ function findHdTwin(it) {
       }
     }
   } catch { }
-  if (window.ogDl) { hasOffline = true; window.ogDl.onEvent(onDlEvent); }
+  if (window.ogDl) { hasOffline = true; window.ogDl.onEvent(ev => onDlEvent(ev)); }
   await syncOfflineDisk();
   for (const p of playlists) { const d = await idb.get('pl:' + p.id); if (d) store[p.id] = d; }
   rebuild(); setTab('home');

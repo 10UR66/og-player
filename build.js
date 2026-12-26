@@ -7,20 +7,21 @@ const ver = pkg.version || '2.6.0';
 const otaBoot = `window.OG_BUILT='${ver}';(function(){try{var L=localStorage;L.removeItem('og.ota.v');L.removeItem('og.ota.h');L.removeItem('og.ota.n');}catch(e){}})();`;
 
 let html = r('src/index.html');
-html = html.replace('/*CSS*/', () => r('src/style.css'))
+html = html.replace('/*CSS*/', () => r('src/style.css') + r('src/pc.css') + r('src/home.css'))
   .replace('/*OTA_BOOT*/', () => otaBoot)
   .replace('/*HLS*/', () => safe(r('node_modules/hls.js/dist/hls.min.js')))
   .replace('/*MPEGTS*/', () => safe(r('node_modules/mpegts.js/dist/mpegts.js')))
-  .replace('/*APP*/', () => safe(r('src/app.js')));
+  .replace('/*APP*/', () => safe(r('src/app.js') + r('src/pc.js') + r('src/home.js')));
 fs.mkdirSync(path.join(__dirname, 'dist'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, 'dist/index.html'), html);
+if (fs.existsSync(path.join(__dirname, 'src/media'))) fs.cpSync(path.join(__dirname, 'src/media'), path.join(__dirname, 'dist/media'), { recursive: true });
 fs.mkdirSync(path.join(__dirname, 'ota'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, 'ota/app.html'), html);
-const nativeVer = ver;
+const nativeVer = ver; /* güncelleme yeni APK/EXE ile yapılır */
 fs.writeFileSync(path.join(__dirname, 'ota/version.json'), JSON.stringify({
   ver,
   native: nativeVer,
-  apk: `https://github.com/10UR66/og-player/releases/download/v${nativeVer}/OG-Player-${nativeVer}.apk`,
-  note: 'Dizi/film zaman cubugu (SeekBar) kumanda ve dokunmatik ileri/geri sarma duzeltmesi'
+  apk: `https://github.com/10UR66/og-player/releases/download/v${ver}/OG-Player-${ver}.apk`,
+  note: 'Yeni tasarım ve kanal arama. Kurulmazsa önce eski sürümü kaldır'
 }, null, 2) + '\n');
 console.log('dist/index.html & ota/app.html', (html.length / 1024).toFixed(0) + ' KB (v' + ver + ')');

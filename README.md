@@ -47,3 +47,8 @@ Android'de http (şifresiz) yayınlar için `AndroidManifest.xml` içindeki `<ap
 - Kumanda / klavye: yön tuşları gezinir, OK tam ekran, Geri bir üst seviye, Kırmızı (veya F) favori, Yeşil (veya /) arama, Mavi A-Z sıralama.
 - Tam ekranda canlı yayında Yukarı/Aşağı kanal değiştirir, filmde Sol/Sağ ±10 sn sarar, OK kontrolleri açar.
 - Android TV için manifest (LEANBACK_LAUNCHER, banner) GitHub Actions içinde otomatik eklenir.
+
+## Yenilikler (v3.4.2)
+- Yeni ana ekran: Canlı TV ince kanal listesi ve arkada canlı önizleme, Filmler ve Diziler kavisli kartlarla
+- Kanal arama, Listeler > Düzenle, yenilenen film/dizi, Ayarlar ve İndirilenler sayfaları
+- Android uygulaması yatay açılır
