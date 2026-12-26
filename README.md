@@ -52,3 +52,11 @@ Android'de http (şifresiz) yayınlar için `AndroidManifest.xml` içindeki `<ap
 - Yeni ana ekran: Canlı TV ince kanal listesi ve arkada canlı önizleme, Filmler ve Diziler kavisli kartlarla
 - Kanal arama, Listeler > Düzenle, yenilenen film/dizi, Ayarlar ve İndirilenler sayfaları
 - Android uygulaması yatay açılır
+
+## İndir (son sürüm)
+- [Android (telefon ve TV kutusu)](https://raw.githubusercontent.com/10UR66/og-player/indir/OG-Player.apk)
+- [Windows](https://raw.githubusercontent.com/10UR66/og-player/indir/OG-Player.exe)
+
+## Yenilikler (v3.5.1)
+- Telefon ve TV kutusu için yeni Tüm kanallar, Filmler ve Diziler sayfaları
+- Uygulama tam ekran çalışır, çıkmadan önce sorar

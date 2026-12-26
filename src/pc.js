@@ -2,7 +2,7 @@
 /* ============ Windows (EXE) geliştirmeleri — v2.7.0 ============ */
 window.OG_APK = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 /* telefonda, TV kutusunda ve dar pencerede canlı liste ana ekrandadır */
-window.OG_LISTE_ANADA = () => OG_APK || innerWidth < 860;
+window.OG_LISTE_ANADA = () => OG_APK || innerWidth < 860 || innerHeight <= 640;
 if (window.OG_PC !== 0) (() => {
   document.documentElement.classList.add('pc');
   const mk = (id, parent = document.body) => { const d = document.createElement('div'); d.id = id; d.hidden = true; parent.appendChild(d); return d; };

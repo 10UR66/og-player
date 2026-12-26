@@ -218,13 +218,14 @@ public class MainActivity extends BridgeActivity {
         ensureStreamProxy();
         registerPlugin(OGNativePlugin.class);
         super.onCreate(savedInstanceState);
+        applyImmersive(this, false);
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && playerFullscreen) {
-            applyImmersive(this, true);
+        if (hasFocus) {
+            applyImmersive(this, playerFullscreen);
         }
     }
 
@@ -1425,6 +1426,36 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /* uygulama ekranları: durum ve gezinme çubukları gizli; çentik ve klavye payı siyah boşlukla bırakılır */
+    static void applyAppScreen(Activity activity, Window window, View decor) {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.parseColor("#030409")));
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(lp);
+        }
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decor);
+        if (controller != null) {
+            controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+        }
+        MainActivity a = instance;
+        WebView wv = a != null && a.getBridge() != null ? a.getBridge().getWebView() : null;
+        if (wv == null || !(wv.getParent() instanceof View)) return;
+        View box = (View) wv.getParent();
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(box, (v, in) -> {
+            androidx.core.graphics.Insets cut = in.getInsets(WindowInsetsCompat.Type.displayCutout());
+            androidx.core.graphics.Insets ime = in.getInsets(WindowInsetsCompat.Type.ime());
+            boolean full = a.playerFullscreen;
+            v.setPadding(full ? 0 : cut.left, full ? 0 : cut.top, full ? 0 : cut.right, full ? 0 : ime.bottom);
+            return in;
+        });
+        androidx.core.view.ViewCompat.requestApplyInsets(box);
+    }
+
     static void applyImmersive(Activity activity, boolean full) {
         if (activity == null) return;
         Window window = activity.getWindow();
@@ -1454,18 +1485,7 @@ public class MainActivity extends BridgeActivity {
             );
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                WindowManager.LayoutParams lp = window.getAttributes();
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
-                window.setAttributes(lp);
-            }
-            WindowCompat.setDecorFitsSystemWindows(window, true);
-            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decor);
-            if (controller != null) {
-                controller.show(WindowInsetsCompat.Type.systemBars());
-            }
+            applyAppScreen(activity, window, decor);
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         }
     }

@@ -105,7 +105,7 @@ if (window.OG_PC !== 0) (() => {
   const epn = n => { const m = /S(\d+)\s*E(\d+)/i.exec(n || ''); return m ? `${+m[1]}. sezon ${+m[2]}. bölüm` : String(n || ''); };
 
   /* seçilenin rengi: afişin en canlı tonu (okunabiliyorsa), yoksa addan */
-  const hues = {}; const paint = h => { document.body.style.setProperty('--c1', `hsl(${h} 100% 68%)`); document.body.style.setProperty('--c2', `hsl(${h} 92% 48%)`); };
+  const hues = {}; const tint = h => { document.body.style.setProperty('--c1', `hsl(${h} 100% 68%)`); document.body.style.setProperty('--c2', `hsl(${h} 92% 48%)`); };
   function tone(o, cb) {
     const u = !o.ch && o.x && o.x.l; if (!u) return; if (hues[u] != null) return cb(hues[u]);
     const i = new Image(); i.crossOrigin = 'anonymous'; i.referrerPolicy = 'no-referrer';
@@ -175,8 +175,8 @@ if (window.OG_PC !== 0) (() => {
   function liveInfo() {
     const n = $('.vh-ln', root); if (!cur) { n.innerHTML = data.live.length ? '<h1 style="--fz:2.9vw">Bu bölümde kanal yok</h1>' : `<h1 style="--fz:2.9vw">Listende kanal yok</h1><div class="bt"><button class="vh-go"><span class="pr" style="--p:100"></span>Listeler</button></div>`; const b = $('button', n); if (b) b.onclick = () => openLists(); return; }
     const nn = nowNext(cur), c = nn && nn.cur, t = c && c[2] ? c[2] : nice(cur.n), foc = n.contains(document.activeElement) ? $$('button', n).indexOf(document.activeElement) : -1, fv = favs.has(cur.k);
-    n.innerHTML = `${cur.l ? `<img class="lg0" src="${esc(cur.l)}" referrerpolicy="no-referrer" alt="" onerror="this.remove()">` : ''}<h1 style="--fz:${fz(t) * .85}vw">${esc(t)}</h1>${c ? `<p>${hm(c[0])}<i style="--p:${Math.max(0, Math.min(100, (Date.now() - c[0]) / (c[1] - c[0]) * 100))}%"></i>${hm(c[1])}</p>` : '<p>Şu an yayında</p>'}${nn && nn.next && nn.next[2] ? `<p class="nx">Sonra: ${esc(nn.next[2])}</p>` : ''}<div class="bt"><button class="vh-go"><span class="pr" style="--p:100"></span>Canlı izle</button><button class="vh-go all ${fv ? 'isf' : ''}">${STAR}${fv ? 'Favorilerde' : 'Favoriye ekle'}</button></div>`;
-    const b = $$('button', n); b[0].onclick = watch; b[1].onclick = () => { toggleFav(cur); if (lcat === '★') { liveSet(); const i = LF.indexOf(cur); choose(i < 0 ? li2 : i); } liveRows(); liveInfo(); }; if (foc >= 0 && b[foc]) b[foc].focus({ preventScroll: true });
+    n.innerHTML = `${cur.l ? `<img class="lg0" src="${esc(cur.l)}" referrerpolicy="no-referrer" alt="" onerror="this.remove()">` : ''}<h1 style="--fz:${fz(t) * .85}vw">${esc(t)}</h1>${c ? `<p>${hm(c[0])}<i style="--p:${Math.max(0, Math.min(100, (Date.now() - c[0]) / (c[1] - c[0]) * 100))}%"></i>${hm(c[1])}</p>` : '<p>Şu an yayında</p>'}${nn && nn.next && nn.next[2] ? `<p class="nx">Sonra: ${esc(nn.next[2])}</p>` : ''}<div class="bt"><button class="vh-go"><span class="pr" style="--p:100"></span>Canlı izle</button>${OG_LISTE_ANADA() && !KM() ? '' : '<button class="vh-go all" data-l="all"><svg class="lst" viewBox="0 0 24 24"><path d="M4 6h3M4 12h3M4 18h3M11 6h9M11 12h9M11 18h9"/></svg>Tüm kanallar</button>'}<button class="vh-go all rnd ${fv ? 'isf' : ''}" data-l="fav" aria-label="${fv ? 'Favoriden çıkar' : 'Favoriye ekle'}">${STAR}</button></div>`;
+    const b = $$('button', n); b[0].onclick = watch; const al = $('[data-l=all]', n); if (al) al.onclick = () => setTab('live'); $('[data-l=fav]', n).onclick = () => { toggleFav(cur); toast(favs.has(cur.k) ? 'Favorilere eklendi' : 'Favorilerden çıkarıldı', 1600); if (lcat === '★') { liveSet(); const i = LF.indexOf(cur); choose(i < 0 ? li2 : i); } liveRows(); liveInfo(); }; if (foc >= 0 && b[foc]) b[foc].focus({ preventScroll: true });
   }
   setInterval(() => { if (homeOn() && !hc && cur) liveInfo(); }, 30000);
   addEventListener('resize', () => { if (homeOn() && !hc) { liveRows(); if (li2 >= 0) choose(li2); } });
@@ -185,7 +185,7 @@ if (window.OG_PC !== 0) (() => {
   function pick(i, force) {
     const L = rows[hc], n = L.length; i = (i % n + n) % n; if (i === at[hc] && !force) return; at[hc] = i; const o = L[i], me = ++token, sky = $('.vh-sky', root), h = $('.vh-hero', root), foc = h.contains(document.activeElement) ? $$('button', h).indexOf(document.activeElement) : -1;
     $$('.vh-k', root).forEach((b, j) => { let d = ((j - i) % n + n) % n; if (d > n / 2) d -= n; b.style.setProperty('--d', d); b.style.setProperty('--q', d * d); b.classList.toggle('sel', !d); b.classList.toggle('far', Math.abs(d) > (narrow() ? 2 : 4)); b.tabIndex = d ? -1 : 0; });
-    paint(o.h); tone(o, q => { if (me === token) paint(q); });
+    tint(o.h); tone(o, q => { if (me === token) tint(q); });
     const im = k => { const y = L[(i + k) % n]; return y.x && y.x.l && !y.ch ? `background-image:url(&quot;${esc(encodeURI(decodeURI_(post(y.x.l))))}&quot;)` : `background-color:hsl(${y.h} 88% 46%)`; };
     h.innerHTML = `<h1 style="--fz:${fz(o.t)}vw">${esc(o.t)}</h1><p>${o.p}</p><div class="bt"><button class="vh-go"><span class="pr" style="--p:${o.pr || 100}"></span>${o.b}</button>${o.none ? '' : `<button class="vh-go all"><span class="fan"><i style="${im(1)}"></i><i style="${im(2)}"></i><i style="${im(0)}"></i></span>${TALL[hc]}</button>`}</div>`;
     const bs = $$('button', h); bs[0].onclick = () => o.go(); if (bs[1]) bs[1].onclick = () => setTab(TABK[hc]); if (foc >= 0) (bs[foc] || bs[0]).focus({ preventScroll: true });
@@ -232,7 +232,7 @@ if (window.OG_PC !== 0) (() => {
   const resume_ = () => { if (!root || !homeOn()) return; if (!hc && cur && !bg.v) { liveInfo(); bgStart(cur, 300); } };
   const focusCard = () => { const c = root && $(hc ? '.vh-k.sel' : '.vl-l', root); c && c.focus({ preventScroll: true }); };
   const oTab = setTab;
-  setTab = function (t) { if (t === 'live' && OG_LISTE_ANADA()) { hc = 0; if (root) sig = ''; t = 'home'; } if (t !== 'home') { bgStop(); } oTab(t); if (t === 'home') { if (kbd) setTimeout(focusCard, 40); } };
+  setTab = function (t) { if (t === 'live' && OG_LISTE_ANADA() && !KM()) { hc = 0; if (root) sig = ''; t = 'home'; } if (t !== 'home') { bgStop(); } oTab(t); if (t === 'home') { if (kbd) setTimeout(focusCard, 40); } };
   const oSet = openSettings; openSettings = function () { bgStop(); oSet(); };
   const oShow = openShow; openShow = function (x) { bgStop(); return oShow(x); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) { if (tab === 'home') bgStop(); } else resume_(); }); addEventListener('blur', () => { if (OG_APK) return; if (tab === 'home') { bgStop(); } }); addEventListener('focus', () => resume_());
@@ -330,6 +330,83 @@ if (window.OG_PC !== 0) (() => {
     if (to[0].classList.contains('vh-k')) return focusCard(); if (to[0].classList.contains('vh-go')) return to[0].focus({ preventScroll: true });
     const c = ae.getBoundingClientRect(), cx = c.left + c.width / 2, near = to.map(b => { const q = b.getBoundingClientRect(); return [Math.abs(q.left + q.width / 2 - cx), b]; }).sort((p, q) => p[0] - q[0])[0][1]; near.focus({ preventScroll: true });
   }, true);
+
+  /* ---------- telefon (yatay) ve TV kutusu: tek satır üst menü, solda kategoriler, sağda afişler ---------- */
+  const KM = () => innerWidth > innerHeight && innerHeight <= 640, inner_ = () => KM() && tab !== 'home';
+  const kb = document.createElement('div'); kb.id = 'kb'; kb.hidden = true;
+  kb.innerHTML = `<button class="kbk" data-kb="back" aria-label="Geri"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg></button><div class="kbt">${TABK.map((t, i) => `<button data-kb="${t}">${TNAME[i]}</button>`).join('')}</div><h1 class="kbh"></h1><label class="kbq">${GLASS}<input type="text" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Ara"><button type="button" data-kb="x" aria-label="Aramayı kapat"><svg viewBox="0 0 24 24"><path d="M6 6 18 18M18 6 6 18"/></svg></button></label><button class="kbi" data-kb="find" aria-label="Ara">${GLASS}</button><button class="kbi kbs" data-kb="sort" aria-label="A'dan Z'ye sırala"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h5"/></svg></button>`;
+  $('#app').prepend(kb);
+  const kin = $('.kbq input', kb); let kopen = false, kt = 0, kgeo = '', kcat = null; /* arama bütün bölümde; kapanınca eski kategoriye dönülür */
+  const kfind = v => { if (v.trim()) { if (cat !== '*') { kcat = cat; cat = '*'; } } else if (kcat != null) { cat = kcat; kcat = null; } query = v; $('#qin').value = v; buildView(); };
+  $('#cats').addEventListener('click', () => { kcat = null; }, true);
+  const kbDraw = () => {
+    const on = inner_(), was = document.documentElement.classList.contains('kmp'); document.documentElement.classList.toggle('kmp', on); kb.hidden = !on;
+    const ps = $('#plsel'), want = on ? kb : $('#top'); if (ps && ps.parentNode !== want) want.insertBefore(ps, on ? $('.kbs', kb) : $('#sortb'));
+    if (on) { const m = TABK.includes(tab), gen = tab === 'search'; kb.classList.toggle('q', kopen || gen); $('.kbt', kb).hidden = !m; $('.kbh', kb).textContent = m || gen ? '' : tab === 'fav' ? 'Favoriler' : tab === 'hist' ? 'Geçmiş' : '';
+      $$('.kbt button', kb).forEach(b => b.classList.toggle('on', b.dataset.kb === tab)); $('.kbs', kb).classList.toggle('on', sort === 'az'); $('.kbs', kb).hidden = $('[data-kb=find]', kb).hidden = !m; kin.placeholder = gen ? 'Kanal, film ya da dizi ara' : tab === 'live' ? 'Kanal adı yaz' : tab === 'series' ? 'Dizi adı yaz' : 'Film adı yaz'; }
+    if (on !== was && tab !== 'home') { layout(); lastRange = ''; paint(true); }
+  };
+  const kclose = () => { kopen = false; kin.value = ''; kin.blur(); if (query) kfind(''); kbDraw(); };
+  const oLay = layout; layout = function () {
+    oLay(); if (!inner_()) return;
+    if (tab === 'live') { const w = $('#list').clientWidth || 500, gap = 8; L.grid = true; L.cols = Math.max(1, Math.round(w / 255)); L.cardW = (w - 6 - gap * (L.cols - 1)) / L.cols; L.rowH = Math.round(Math.max(60, Math.min(72, innerHeight * .135))); $('#vs').style.height = Math.ceil(view.length / L.cols) * L.rowH + 'px'; const g = 'l' + L.cols + '|' + Math.round(L.cardW); if (g !== kgeo) { kgeo = g; lastRange = ''; requestAnimationFrame(() => { if (inner_()) paint(true); }); } return; }
+    if (!L.grid) return;
+    /* iki sıra afiş tam sığsın */
+    const w = $('#list').clientWidth || 500, h = $('#list').clientHeight || 300, gap = 10, want = (h / 2 - gap) / 1.5;
+    L.cols = Math.max(3, Math.min(9, Math.round((w - 6 + gap) / (want + gap)))); L.cardW = (w - 6 - gap * (L.cols - 1)) / L.cols; L.rowH = Math.round(L.cardW * 1.5 + gap);
+    $('#vs').style.height = Math.ceil(view.length / L.cols) * L.rowH + 'px';
+    const g = L.cols + '|' + L.rowH; if (g !== kgeo) { kgeo = g; lastRange = ''; requestAnimationFrame(() => { if (inner_()) paint(true); }); }
+  };
+  /* kategorilerde önce Türkiye */
+  const oCats = getCats; getCats = function () { const l = oCats(); if (l._tr) return l; const tr = g => { const p = window.pcCat ? pcCat(g, tab) : { land: '' }; return p.land === 'TR' ? 0 : p.land ? 2 : 1; }; l.map((x, i) => [tr(x[0]), i, x]).sort((p, q) => p[0] - q[0] || p[1] - q[1]).forEach((r, i) => { l[i] = r[2]; }); l._tr = 1; return l; };
+  /* bütün kanallar: logo, ad, şu anki program */
+  const oCard = cardHtml; cardHtml = function (x, i) {
+    if (tab !== 'live' || !inner_()) return oCard(x, i);
+    const nn = nowNext(x), c = nn && nn.cur, a = esc(abbr(x.n));
+    return `<div class="card kch${zone === 'list' && i === li ? ' fcs' : ''}${favs.has(x.k) ? ' isf' : ''}" data-i="${i}" style="width:${L.cardW}px;height:${L.rowH - 8}px"><i class="vl-g">${x.l ? `<img src="${esc(x.l)}" loading="lazy" referrerpolicy="no-referrer" alt="" onerror="this.replaceWith(document.createTextNode(this.dataset.a))" data-a="${a}">` : a}</i><div><b class="${x.n.length > 30 ? 'lo' : ''}">${esc(x.n)}</b>${c && c[2] ? `<small>${esc(c[2])}</small>` : ''}</div>${STAR}${c ? `<u style="width:${Math.max(0, Math.min(100, (Date.now() - c[0]) / (c[1] - c[0]) * 100))}%"></u>` : ''}</div>`;
+  };
+  const oTab2 = setTab; setTab = function (t) { kopen = false; kcat = null; kin.value = ''; oTab2(t); kbDraw(); if (inner_()) { if (t === 'search') setTimeout(() => kin.focus(), 80); else if (tab !== 'home') { layout(); if (t === 'live') kgo(cur ? cur.k : LS.get('stch', '')); lastRange = ''; paint(true); } } };
+  const kgo = k => { const i = view.findIndex(x => x.k === k); if (i > 0) { li = i; $('#list').scrollTop = Math.max(0, Math.floor(i / L.cols) * L.rowH - $('#list').clientHeight / 2 + L.rowH / 2); } };
+  const oClose2 = doClose; doClose = function () { const it = P.item; oClose2(); if (it && it.kind === 'live') { LS.set('stch', it.k); if (tab === 'live' && inner_()) { cur = it; sig = ''; kgo(it.k); lastRange = ''; paint(true); } } };
+  addEventListener('resize', kbDraw);
+  if (window.ResizeObserver) new ResizeObserver(() => { if (inner_() && $('#list').clientWidth) { layout(); lastRange = ''; paint(true); } }).observe($('#list'));
+  kin.oninput = () => { clearTimeout(kt); kt = setTimeout(() => kfind(kin.value), 180); };
+  kb.addEventListener('click', e => {
+    const b = e.target.closest('[data-kb]'); if (!b) return; const k = b.dataset.kb;
+    if (k === 'back') setTab('home'); else if (k === 'find') { kopen = true; kbDraw(); kin.focus(); }
+    else if (k === 'x') { e.preventDefault(); if (tab === 'search') setTab('home'); else { kclose(); if (kbd) focusCat(); } }
+    else if (k === 'sort') { sort = sort === 'az' ? 'def' : 'az'; buildView(); kbDraw(); toast(sort === 'az' ? 'A\'dan Z\'ye sıralandı' : 'Listedeki sıraya dönüldü', 1600); }
+    else if (k !== tab) setTab(k);
+  });
+  window.addEventListener('keydown', e => {
+    if (e.defaultPrevented || !inner_() || !$('#modal').hidden || !$('#otabar').hidden || !$('#welcome').hidden || !$('#pcd').hidden || !$('#pcs').hidden || !dl.hidden || P.exoActive || (!$('#player').hidden && !P.mini)) return;
+    const k = e.key, ae = document.activeElement, stop = () => { kbd = true; e.preventDefault(); e.stopImmediatePropagation(); }, bs = $$('button,select', kb).filter(b => b.offsetWidth), top = () => { zone = 'ui'; const p = $('#rows .fcs'); if (p) p.classList.remove('fcs'); (kopen || tab === 'search' ? $('.kbq [data-kb=x]', kb) : $('.kbt .on', kb) || bs[0]).focus({ preventScroll: true }); };
+    if (zone === 'list') { if (k === 'ArrowUp' && li < L.cols) { stop(); top(); } return; }
+    if (ae === kin) {
+      if (k === 'Enter' || k === 'ArrowDown') { stop(); clearTimeout(kt); if (query !== kin.value) kfind(kin.value); kin.blur(); if (view.length) enterList(); }
+      else if (k === 'Escape' || k === 'BrowserBack') { stop(); tab === 'search' ? setTab('home') : kclose(); }
+      else if (k === 'ArrowRight' && kin.selectionStart === kin.value.length) { stop(); $('.kbq [data-kb=x]', kb).focus(); }
+      else e.stopImmediatePropagation(); return;
+    }
+    if (ae && kb.contains(ae)) {
+      const i = bs.indexOf(ae);
+      if (k === 'ArrowLeft' && ae.dataset.kb === 'x') { stop(); kin.focus(); }
+      else if (k === 'ArrowLeft' || k === 'ArrowRight') { stop(); const n = bs[i + (k === 'ArrowLeft' ? -1 : 1)]; n && n.focus(); }
+      else if (k === 'ArrowUp') stop();
+      else if (k === 'ArrowDown') { stop(); NOCAT.includes(tab) || i > bs.length - 4 && i > 3 ? enterList() : focusCat(); }
+      return;
+    }
+    if (k === 'ArrowUp' && ae && ae.closest('#cats') && ae === $('#cats .cat')) { stop(); top(); }
+  }, true);
+
+  /* ana ekranda geri: sormadan çıkma */
+  const oBack2 = handleBack; handleBack = function () {
+    if (inner_() && kopen && $('#modal').hidden && $('#pcd').hidden && $('#player').hidden && !P.exoActive) { kclose(); return true; }
+    if (oBack2()) return true; if (!OG_APK || !$('#welcome').hidden) return false;
+    openModal('<div class="cik"><h2>OG Player\'dan çıkılsın mı?</h2><div><button class="btn sec" data-act="kal">Vazgeç</button><button class="btn" data-act="cik">Çık</button></div></div>');
+    $('#sheet').onclick = e => { const b = e.target.closest('[data-act]'); if (!b) return; closeModal(); if (b.dataset.act === 'cik') Capacitor.Plugins.App.exitApp(); else if (kbd) focusCard(); };
+    setTimeout(() => { const b = $('#sheet [data-act=kal]'); b && b.focus(); }, 30); return true;
+  };
   const wl = () => { const g = $('#welcome .wbrand .lgo'), n = $('#welcome .wname'); if (g) { const d = document.createElement('div'); d.className = 'wlogo'; d.innerHTML = LOGO(); g.replaceWith(d); if (n) n.remove(); } }; wl(); new MutationObserver(wl).observe($('#welcome'), { childList: true, subtree: true });
   if (tab === 'home') renderHome(); else renderNav();
 })();
