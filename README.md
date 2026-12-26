@@ -1,6 +1,8 @@
-# OG Player indirme dosyaları
+# OG Player indirme
 
-- Android: OG-Player-3.4.3.apk
-- Windows: OG-Player-3.4.3.exe
+Son sürüm: **3.5.1**
+
+- [Android (telefon ve TV kutusu)](https://raw.githubusercontent.com/10UR66/og-player/indir/OG-Player.apk)
+- [Windows](https://raw.githubusercontent.com/10UR66/og-player/indir/OG-Player.exe)
 
 OG Player bir oynatıcıdır, içerik sağlamaz.
