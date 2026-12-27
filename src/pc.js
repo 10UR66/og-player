@@ -329,7 +329,7 @@ if (window.OG_PC !== 0) (() => {
   function secHtml() {
     if (sec === 'view') return opt('theme', 'Tema', '', [['dark', 'Koyu'], ['light', 'Açık'], ['auto', 'Sistemi izle']]) + opt('aspect', 'Görüntü oranı', '', [['fill', 'Tam ekran'], ['cover', 'Doldur (kırp)'], ['contain', '16:9 sığdır']]) + opt('fsOpen', 'Oynatıcıyı tam ekran aç', '', [[true, 'Evet'], [false, 'Hayır']]) + opt('homebg', 'Ana ekranda canlı önizleme', 'Canlı TV sekmesinde seçtiğin kanal arkada sessizce oynar ve bir bağlantı kullanır. Aboneliğin tek bağlantılıysa ve aynı anda başka bir cihaz izliyorsa Kapalı seç.', [['on', 'Açık'], ['off', 'Kapalı']]);
     if (sec === 'play') return opt('engine', 'Oynatıcı motoru', 'Sorun yoksa Otomatik kalsın.', [['auto', 'Otomatik'], ['hls', 'hls.js'], ['native', 'Yerel'], ['mpegts', 'MPEG-TS']]) + opt('buf', 'Tampon', 'Donma oluyorsa Yüksek seç.', [['high', 'Yüksek'], ['norm', 'Normal'], ['low', 'Düşük gecikme']]) + opt('xfmt', 'Canlı yayın biçimi', '', [['ts', 'MPEG-TS'], ['m3u8', 'HLS']]);
-    if (sec === 'lists') return `<div class="pcs-f"><h3>Listeler</h3><div class="pcs-o">${act('lists', 'Listelerimi yönet (' + playlists.length + ')')}${act('refresh', 'Listeleri yenile')}${act('epgnow', 'Rehberi şimdi güncelle')}</div></div>` + opt('epgAuto', 'Program rehberini otomatik güncelle', '', [[true, 'Evet'], [false, 'Hayır']]);
+    if (sec === 'lists') return `<div class="pcs-f"><h3>Listeler</h3><div class="pcs-o">${act('lists', 'Listelerimi yönet (' + playlists.length + ')')}${act('refresh', 'Listeleri yenile')}${act('epgnow', 'Rehberi şimdi güncelle')}</div></div>` + opt('autoUp', 'Listeleri otomatik yenile', 'Arkada yenilenir, izlediğin yayını bölmez.' + (playlists.length ? ' Son yenileme: ' + new Date(Math.max(...playlists.map(p => p.updated || 0))).toLocaleString('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) + '.' : ''), [['open', 'Her açılışta'], ['4', '4 saatte bir'], ['8', '8 saatte bir'], ['24', 'Günde bir'], ['off', 'Kapalı']]) + opt('epgAuto', 'Program rehberini otomatik güncelle', '', [[true, 'Evet'], [false, 'Hayır']]);
     if (sec === 'lock') {
       if (!lock.pin) return `<div class="pcs-f"><h3>Ebeveyn kilidi kapalı</h3><p>4 haneli bir PIN belirle, sonra kilitlenecek kategorileri seç.</p><div class="pcs-o">${act('setpin', 'PIN belirle')}</div></div>`;
       if (!unlocked) return `<div class="pcs-f"><h3>Ebeveyn kilidi açık</h3><p>Ayarları değiştirmek için PIN gir.</p><div class="pcs-o">${act('unlock', 'PIN gir')}</div></div>`;
@@ -450,7 +450,7 @@ if (document.documentElement.classList.contains('pc')) (() => {
   const pick = document.createElement('input'); pick.type = 'file'; pick.accept = 'image/*'; pick.id = 'pclogo'; pick.hidden = true; document.body.appendChild(pick);
   let pickKey = '';
   $('#cats').addEventListener('contextmenu', e => {
-    const b = e.target.closest('.cat'); if (!b || ['*', '★', '▶'].includes(b.dataset.cat)) return;
+    const b = e.target.closest('.cat'); if (!b || ['*', '★', '▶', '✦'].includes(b.dataset.cat)) return;
     e.preventDefault(); pickKey = logoKey(parse(b.dataset.cat, tab).name);
     if (logos[pickKey] && confirm('Bu logo kaldırılsın mı?\n(Tamam: kaldır · İptal: yeni resim seç)')) { delete logos[pickKey]; LS.set('logos', logos); renderCats(); return; }
     pick.value = ''; pick.click();
@@ -474,7 +474,7 @@ if (document.documentElement.classList.contains('pc')) (() => {
     const box = $('#cats'); let prev = '';
     for (const b of [...box.querySelectorAll('.cat')]) {
       const raw = b.dataset.cat, label = b.querySelector('b');
-      if (raw === '*' || raw === '★' || raw === '▶') { b.classList.add('pc-sys'); label.textContent = label.textContent.replace(/^[★▶]\s*/, ''); b.insertAdjacentHTML('afterbegin', `<i>${raw === '*' ? '≡' : raw}</i>`); continue; }
+      if (raw === '*' || raw === '★' || raw === '▶' || raw === '✦') { b.classList.add('pc-sys'); label.textContent = label.textContent.replace(/^[★▶✦]\s*/, ''); b.insertAdjacentHTML('afterbegin', `<i>${raw === '*' ? '≡' : raw}</i>`); continue; }
       const p = parse(raw, tab);
       if (p.land && p.land !== prev) { prev = p.land; b.insertAdjacentHTML('beforebegin', `<div class="pc-land">${esc(LAND[p.land] || p.land)}</div>`); }
       label.textContent = p.name; b.title = raw + ' — sağ tık: logo ekle';
@@ -503,7 +503,7 @@ if (document.documentElement.classList.contains('pc')) (() => {
   const cur = () => view[li];
 
   function drawCats() {
-    const list = [['*', 'Tümü'], ['★', '★ Favoriler'], ...getCats().map(([g]) => [g, clean(g)])];
+    const list = [['*', 'Tümü'], ['★', '★ Favoriler'], ['✦', '✦ Yeni'], ...getCats().map(([g]) => [g, clean(g)])];
     const sig = JSON.stringify(list);
     if (sig !== catSig) { catSig = sig; nav.innerHTML = list.map(([id, n]) => `<button data-cat="${esc(id)}">${esc(n)}</button>`).join(''); }
     for (const b of nav.children) b.classList.toggle('on', b.dataset.cat === cat);

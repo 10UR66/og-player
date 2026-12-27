@@ -57,7 +57,7 @@ function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.h
 function busy(msg) { const b = $('#busy'); if (!msg) { b.hidden = true; return; } $('#busyt').textContent = msg; b.hidden = false; }
 
 /* ============ durum ============ */
-const S = Object.assign({ theme: 'dark', engine: 'auto', xfmt: 'm3u8', aspect: 'fill', buf: 'high', epgAuto: true, proxy: '', fsOpen: true, skin: '', fx: 'on', ota: 'on', homebg: 'on' }, LS.get('st', {}));
+const S = Object.assign({ theme: 'dark', engine: 'auto', xfmt: 'm3u8', aspect: 'fill', buf: 'high', epgAuto: true, proxy: '', fsOpen: true, skin: '', fx: 'on', ota: 'on', homebg: 'on', autoUp: '8' }, LS.get('st', {}));
 const DEFAULT_SKIN = 'v28', FORCE_SKIN = 'v28';
 S.skin = FORCE_SKIN;
 if (!S._v12) { S.aspect = 'fill'; S.buf = 'high'; S._v12 = 1; LS.set('st', S); }
@@ -79,7 +79,7 @@ let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
 const isWide = () => innerWidth >= 860 && innerHeight > 640;
-const APP_VER = '3.5.2';
+const APP_VER = '3.6.2';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 
 const store = {};        // pid -> {items, shows}
@@ -239,20 +239,29 @@ function fixHost(it, url) {
   const cur = normHost(p.xt.host);
   return p.xt.built !== cur && url.startsWith(p.xt.built) ? cur + url.slice(p.xt.built.length) : url;
 }
-async function loadXtream(p) {
+async function loadXtream(p, auto) {
   const pk = await pickHost(p); applyHost(p, pk.host);
   const { user, pass } = p.xt; const base = normHost(p.xt.host);
   const api = a => `${base}/player_api.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}${a ? '&action=' + a : ''}`;
   const J = async a => JSON.parse(decode(await netGet(api(a))));
   const info = pk.info;
-  const L = a => J(a).catch(() => []);
+  const L = a => J(a).then(j => Array.isArray(j) ? j : null).catch(() => null), sec = x => +x > 1e12 ? +x : +x > 1e9 ? +x * 1000 : /^\d{4}-\d\d-\d\d/.test(x || '') ? Date.parse(String(x).replace(' ', 'T')) || 0 : 0;
   const [lc, lsx, vc, vsx, sc, ssx] = await Promise.all([L('get_live_categories'), L('get_live_streams'), L('get_vod_categories'), L('get_vod_streams'), L('get_series_categories'), L('get_series')]);
+  if (!lsx && !vsx && !ssx) throw new Error('Liste alınamadı: sunucu yanıt vermedi. Biraz sonra tekrar dene.');
   const cm = arr => { const m = {}; (arr || []).forEach(c => m[c.category_id] = c.category_name); return m; };
   const lcm = cm(lc), vcm = cm(vc), scm = cm(sc), items = [], shows = [], pid = p.id;
   const eu = encodeURIComponent(user), ep = encodeURIComponent(pass);
-  (lsx || []).forEach(x => items.push({ k: pid + ':l' + x.stream_id, n: x.name, l: x.stream_icon || '', g: lcm[x.category_id] || 'Diğer', t: x.epg_channel_id || '', u: `${base}/live/${eu}/${ep}/${x.stream_id}`, xl: 1, kind: 'live', pid, ar: +x.tv_archive ? (+x.tv_archive_duration || 1) : 0 }));
-  (vsx || []).forEach(x => items.push({ k: pid + ':v' + x.stream_id, n: x.name, l: x.stream_icon || '', g: vcm[x.category_id] || 'Diğer', u: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}`, kind: 'movie', pid }));
-  (ssx || []).forEach(x => shows.push({ kind: 'show', k: pid + ':x' + x.series_id, n: x.name, l: x.cover || '', g: scm[x.category_id] || 'Diğer', pid, x: x.series_id, eps: null }));
+  (lsx || []).forEach(x => items.push({ k: pid + ':l' + x.stream_id, n: x.name, l: x.stream_icon || '', g: lcm[x.category_id] || 'Diğer', t: x.epg_channel_id || '', u: `${base}/live/${eu}/${ep}/${x.stream_id}`, xl: 1, kind: 'live', pid, ar: +x.tv_archive ? (+x.tv_archive_duration || 1) : 0, ad: sec(x.added) }));
+  (vsx || []).forEach(x => items.push({ k: pid + ':v' + x.stream_id, n: x.name, l: x.stream_icon || '', g: vcm[x.category_id] || 'Diğer', u: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}`, kind: 'movie', pid, ad: sec(x.added) }));
+  (ssx || []).forEach(x => shows.push({ kind: 'show', k: pid + ':x' + x.series_id, n: x.name, l: x.cover || '', g: scm[x.category_id] || 'Diğer', pid, x: x.series_id, eps: null, lm: sec(x.last_modified) }));
+  /* bir bölüm gelmediyse eldekini koru */
+  const old = store[pid];
+  if (old) {
+    const miss = r => !r || (auto && !r.length), ob = p.xt.built, mv = it => ob && ob !== base && it.u && it.u.startsWith(ob) ? Object.assign({}, it, { u: base + it.u.slice(ob.length) }) : it;
+    if (miss(lsx)) for (const it of old.items) if (it.kind === 'live') items.push(mv(it));
+    if (miss(vsx)) for (const it of old.items) if (it.kind === 'movie') items.push(mv(it));
+    if (miss(ssx)) for (const it of old.shows) shows.push(it);
+  }
   const ui = info.user_info; return { base, items, shows, uinfo: { exp: +ui.exp_date || 0, status: ui.status || '', max: ui.max_connections || '', act: ui.active_cons || '' }, epg: `${base}/xmltv.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}` };
 }
 async function loadXtreamEps(sh) {
@@ -322,16 +331,42 @@ function nowNext(it) {
 }
 
 /* ============ listeler ============ */
-async function refreshPlaylist(p, text) {
-  let res;
-  if (p.type === 'xtream') res = await loadXtream(p);
+/* yeni eklenenler: her yenilemede eski listeyle karşılaştırılır */
+const NEW_DAYS = 7, newMap = {}; let newCache = {};
+const kindOf = x => x.kind === 'show' ? 'series' : x.kind;
+async function markNew(p, old, res) {
+  const now = Date.now(), m = {}, all = [...res.items, ...res.shows], was = newMap[p.id] || {}, cnt = { live: 0, movie: 0, series: 0 };
+  const have = new Set(), oc = { live: 0, movie: 0, series: 0 }; if (old) for (const x of [...old.items, ...old.shows]) { have.add(x.k); oc[kindOf(x)]++; }
+  const fresh = { live: [], movie: [], series: [] };
+  for (const x of all) { if (was[x.k] > now - NEW_DAYS * 864e5) m[x.k] = was[x.k]; if (!have.has(x.k)) fresh[kindOf(x)].push(x.k); }
+  /* bölüm ilk kez geldiyse ya da baştan aşağı değiştiyse hiçbiri "yeni" sayılmaz */
+  for (const k in fresh) if (oc[k] && fresh[k].length <= Math.max(20, oc[k] * .3)) { cnt[k] = fresh[k].length; for (const q of fresh[k]) m[q] = now; }
+  newMap[p.id] = m; newCache = {}; await idb.set('new:' + p.id, m); return cnt;
+}
+function newOf(t) {
+  if (newCache[t]) return newCache[t];
+  const now = Date.now(), from = now - NEW_DAYS * 864e5, all = data[t] || [], ok = v => v > from && v < now + 864e5, map = new Map();
+  let n = 0; for (const x of all) if (ok(x.ad || x.lm)) n++;
+  const useAd = n <= Math.max(20, all.length * .3);
+  for (const x of all) { const a = (newMap[x.pid] || {})[x.k] || 0, b = useAd ? x.ad || x.lm || 0 : 0; if (ok(a)) map.set(x, { ts: a, s: 'Yeni' }); else if (ok(b)) map.set(x, { ts: b, s: x.lm ? 'Güncellendi' : 'Yeni' }); }
+  /* son 7 günde gelen yoksa en son eklenen 40 içerik */
+  if (!map.size && useAd) for (const x of all.filter(y => y.ad && y.ad < now).sort((a, b) => b.ad - a.ad).slice(0, 40)) map.set(x, { ts: x.ad, s: 'Yeni' });
+  /* önce yeni gelenler, sonra güncellenen diziler */
+  const up = x => map.get(x).s === 'Yeni' ? 0 : 1, list = [...map.keys()].sort((a, b) => up(a) - up(b) || map.get(b).ts - map.get(a).ts);
+  return newCache[t] = { list, map };
+}
+const newTag = x => { const t = kindOf(x), r = data[t] && newOf(t).map.get(x); return r && Date.now() - r.ts < 3 * 864e5 ? r.s : ''; };
+async function refreshPlaylist(p, text, auto) {
+  let res; const old = store[p.id];
+  if (p.type === 'xtream') res = await loadXtream(p, auto);
   else {
     if (text == null) { if (!p.url) throw new Error('Dosyadan eklenen liste yenilenemez; dosyayı yeniden yükle.'); text = decode(await netGet(p.url)); }
     res = parseM3U(text, p.id);
   }
   if (!res.items.length && !res.shows.length) throw new Error('Listede içerik bulunamadı. Bağlantı doğru bir M3U listesi mi?');
+  p.fresh = await markNew(p, old, res);
   store[p.id] = res; await idb.set('pl:' + p.id, { items: res.items, shows: res.shows });
-  p.count = res.items.length + res.shows.length; p.updated = Date.now(); if (res.epg) p.epgAuto = res.epg; if (res.uinfo) p.info = res.uinfo; if (res.base && p.xt) p.xt.built = res.base;
+  p.count = res.items.length + res.shows.length; p.updated = Date.now(); p.nv = 1; if (res.epg) p.epgAuto = res.epg; if (res.uinfo) p.info = res.uinfo; if (res.base && p.xt) p.xt.built = res.base;
   savePl();
 }
 async function addPlaylist(cfg) {
@@ -347,11 +382,21 @@ async function addPlaylist(cfg) {
 }
 async function removePlaylist(id) {
   playlists = playlists.filter(p => p.id !== id); savePl(); delete store[id]; delete epgData[id];
-  await idb.del('pl:' + id); await idb.del('epg:' + id);
+  delete newMap[id]; await idb.del('new:' + id); await idb.del('pl:' + id); await idb.del('epg:' + id);
   if (activePid === id) { activePid = 'all'; LS.set('act', 'all'); }
   rebuild(); renderPlSel();
 }
-function rebuild() {
+function rebuild() { fillData(); cat = '*'; if (tab === 'home') renderHome(); else buildView(); }
+/* kullanıcının yerini bozmadan yenile */
+function softRebuild() {
+  const x = view[li], top = $('#list').scrollTop, i0 = li, c0 = L.cols; fillData();
+  if (tab === 'home') return renderHome();
+  if (cat !== '*' && cat !== '★' && cat !== '▶' && !(data[tab] || []).some(y => y.g === cat) && cat !== '✦') cat = '*';
+  buildView(); const i = x ? view.findIndex(y => y.k === x.k) : -1;
+  if (i >= 0) { li = i; $('#list').scrollTop = Math.max(0, top + (Math.floor(i / L.cols) - Math.floor(i0 / c0)) * L.rowH); }
+  lastRange = ''; paint(true);
+}
+function fillData() {
   const d = { live: [], movie: [], series: [] };
   for (const p of playlists) {
     if (activePid !== 'all' && activePid !== p.id) continue;
@@ -359,7 +404,7 @@ function rebuild() {
     for (const it of s.items) d[it.kind === 'movie' ? 'movie' : 'live'].push(it);
     for (const sh of s.shows) d.series.push(sh);
   }
-  data = d; catCache = {}; cat = '*'; if (tab === 'home') renderHome(); else buildView();
+  data = d; catCache = {}; newCache = {};
 }
 function renderPlSel() {
   const s = $('#plsel');
@@ -394,7 +439,8 @@ function buildView() {
   else if (cat === '▶') list = contList([tab === 'series' ? 'series' : 'movie']);
   else {
     list = entriesForTab();
-    if (cat === '★') list = list.filter(x => favs.has(x.k));
+    if (cat === '✦' && data[tab]) list = newOf(tab).list;
+    else if (cat === '★') list = list.filter(x => favs.has(x.k));
     else if (cat !== '*' && !NOCAT.includes(tab)) list = list.filter(x => x.g === cat);
   }
   const q = norm(query.trim());
@@ -428,6 +474,7 @@ function renderCats() {
   const B = (id, name, n) => `<button class="cat ${cat === id ? 'on' : ''}" data-cat="${esc(id)}"><b style="font-weight:inherit">${esc(name)}</b><span>${n}</span></button>`;
   let h = B('*', 'Tümü', tot) + B('★', '★ Favoriler', fc);
   if (tab !== 'live') h += B('▶', '▶ Devam et', cn);
+  h += B('✦', '✦ Yeni eklenenler', newOf(tab).list.length);
   h += getCats().map(([g, n]) => B(g, g, n)).join('');
   const ae = document.activeElement, fk = ae && ae.closest && ae.closest('#cats') ? ae.dataset.cat : null;
   c.innerHTML = h;
@@ -459,14 +506,14 @@ function cardHtml(x, i) {
   const bar = pr && pr.d ? `<div class="bar"><i style="width:${Math.min(100, pr.t / pr.d * 100)}%"></i></div>` : '';
   const img = x.l ? `<img src="${esc(x.l)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
   const dlBtn = (hasOffline && x.kind === 'movie') ? `<button class="dlb ${isDl(x.k) ? 'ok' : dlActive[x.k] ? 'act' : ''}" data-dl="${i}" title="Çevrimdışı indir">${dlBtnLabel(x.k)}</button>` : '';
-  return `<div class="card${zone === 'list' && i === li ? ' fcs' : ''}" data-i="${i}" style="width:${w}px"><div class="poster" style="height:${Math.round(w * 1.5)}px;background:hsl(${hue(x.n || '')} 38% 24%)"><span class="ph">${esc((x.n || '?').trim().charAt(0).toUpperCase())}</span>${img}${dlBtn}<button class="fv ${fv ? 'on' : ''}" data-fv="${i}" title="Favori">${svg(IC.fav)}</button>${bar}</div><div class="ct">${esc(x.n)}</div></div>`;
+  return `<div class="card${zone === 'list' && i === li ? ' fcs' : ''}" data-i="${i}" style="width:${w}px"><div class="poster" style="height:${Math.round(w * 1.5)}px;background:hsl(${hue(x.n || '')} 38% 24%)"><span class="ph">${esc((x.n || '?').trim().charAt(0).toUpperCase())}</span>${img}${cat !== '✦' && newTag(x) ? `<em class="nwt">${newTag(x)}</em>` : ''}${dlBtn}<button class="fv ${fv ? 'on' : ''}" data-fv="${i}" title="Favori">${svg(IC.fav)}</button>${bar}</div><div class="ct">${esc(x.n)}</div></div>`;
 }
 function paint(force) {
   const sc = $('#list'), rows = $('#rows');
   if (!playlists.length) { rows.innerHTML = ''; return; }
   if (!view.length) {
     $('#vs').style.height = 'auto'; rows.style.position = 'static'; rows.style.transform = '';
-    const msg = tab === 'search' ? ['Ara', 'Kanal, film veya dizi adını yazmaya başla (en az 2 harf).'] : tab === 'hist' ? ['Henüz geçmiş yok', 'İzlemeye başladığın film ve bölümler burada görünür.'] : query ? ['Sonuç yok', 'Başka bir arama dene.'] : tab === 'fav' || cat === '★' ? ['Favori yok', 'Yıldıza dokunarak favori ekleyebilirsin.'] : ['Burada henüz bir şey yok', 'Bu bölümde içerik bulunamadı.'];
+    const msg = tab === 'search' ? ['Ara', 'Kanal, film veya dizi adını yazmaya başla (en az 2 harf).'] : tab === 'hist' ? ['Henüz geçmiş yok', 'İzlemeye başladığın film ve bölümler burada görünür.'] : query ? ['Sonuç yok', 'Başka bir arama dene.'] : cat === '✦' ? ['Henüz yeni eklenen yok', 'Listene yeni bir şey geldiğinde burada görünür ve 7 gün kalır.'] : tab === 'fav' || cat === '★' ? ['Favori yok', 'Yıldıza dokunarak favori ekleyebilirsin.'] : ['Burada henüz bir şey yok', 'Bu bölümde içerik bulunamadı.'];
     rows.innerHTML = `<div class="empty"><h2>${msg[0]}</h2><p>${msg[1]}</p></div>`; return;
   }
   rows.style.position = 'absolute';
@@ -673,10 +720,26 @@ function openPlChooser() {
     activePid = t.dataset.pl; LS.set('act', activePid); renderPlSel(); rebuild(); closeModal();
   };
 }
+const newText = ps => { const c = { movie: 0, series: 0, live: 0 }; for (const p of ps) for (const k in c) c[k] += (p.fresh || {})[k] || 0; return [['movie', 'film'], ['series', 'dizi'], ['live', 'kanal']].filter(([k]) => c[k]).map(([k, n]) => c[k] + ' ' + n).join(', '); };
+/* kendiliğinden yenileme: arkada çalışır, film ya da maç izlenirken beklemede kalır */
+let autoBusy = false, autoWait = [], autoBoot = true; const autoTry = {};
+const watching = () => P.exoActive && !P.mini || !$('#player').hidden && !P.mini;
+async function autoUpdate() {
+  if (autoBusy || S.autoUp === 'off' || watching() || document.hidden || !$('#modal').hidden) return;
+  if (!autoWait.length) {
+    const boot = autoBoot; autoBoot = false; const now = Date.now(), age = S.autoUp === 'open' ? (boot ? 6e5 : Infinity) : (+S.autoUp || 8) * 36e5;
+    const due = playlists.filter(p => (p.type === 'xtream' || p.url) && (p.nv !== 1 || now - (p.updated || 0) > age) && now - (autoTry[p.id] || 0) > 18e5); if (!due.length) return;
+    autoBusy = true; if (due.some(p => p.nv !== 1)) toast('Yeni eklenenler hazırlanıyor…', 6000);
+    for (const p of due) { autoTry[p.id] = now; try { await refreshPlaylist(p, null, true); autoWait.push(p); } catch (e) { console.warn('otomatik yenileme', e.message); } }
+    autoBusy = false;
+  }
+  if (!autoWait.length || watching() || query) return;
+  const ps = autoWait; autoWait = []; softRebuild(); const t = newText(ps); if (t) toast('Yeni eklendi: ' + t, 5000); ps.forEach(p => loadEpg(p, false));
+}
 async function updateAll() {
   const ups = playlists.filter(p => p.type === 'xtream' || p.url); if (!ups.length) return toast('Yenilenebilir liste yok');
   busy('Listeler güncelleniyor…');
-  try { for (const p of ups) await refreshPlaylist(p); rebuild(); await Promise.all(ups.map(p => loadEpg(p, true))); toast('Listeler güncellendi'); }
+  try { for (const p of ups) await refreshPlaylist(p); rebuild(); await Promise.all(ups.map(p => loadEpg(p, true))); const nt = newText(ups); toast(nt ? 'Listeler güncellendi. Yeni: ' + nt : 'Listeler güncellendi, yeni eklenen yok', 4500); }
   catch (e) { toast(e.message, 6000); } finally { busy(false); }
 }
 async function refreshXtInfo(p) {
@@ -1818,8 +1881,9 @@ function findHdTwin(it) {
   } catch { }
   if (window.ogDl) { hasOffline = true; window.ogDl.onEvent(ev => onDlEvent(ev)); }
   await syncOfflineDisk();
-  for (const p of playlists) { const d = await idb.get('pl:' + p.id); if (d) store[p.id] = d; }
+  for (const p of playlists) { const d = await idb.get('pl:' + p.id); if (d) store[p.id] = d; newMap[p.id] = await idb.get('new:' + p.id) || {}; delete p.fresh; }
   rebuild(); setTab('home');
   if (!playlists.length && !Object.keys(dlMeta).length) showLogin(false);
   for (const p of playlists) { loadEpg(p, false); if (p.type === 'xtream') refreshXtInfo(p); }
+  setTimeout(autoUpdate, playlists.some(p => p.nv !== 1) ? 4000 : 12000); setInterval(autoUpdate, 60000);
 })();

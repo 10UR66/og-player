@@ -93,6 +93,7 @@ if (window.OG_PC !== 0) (() => {
     const cont = Object.entries(prog).filter(([k, v]) => v.d && v.t / v.d > .02 && v.t / v.d < .95 && ok({ k, sk: v.sk, kind: v.kind, n: v.n || '', g: '' })).sort((a, b) => b[1].ts - a[1].ts);
     const fill = (o, list, mk) => { const seen = new Set(o.map(q => q.k)), pic = new Set(o.map(q => q.x.l)), nm = new Set(o.map(q => q.t)), n = list.length, put = (x, w) => { if (x && x.l && o.length < MAXN && !seen.has(x.k) && !pic.has(x.l) && !nm.has(nice(x.n)) && ok(x)) { seen.add(x.k); pic.add(x.l); nm.add(nice(x.n)); o.push(mk(x, w)); } };
       if (favs.size) { let c = 0; for (const x of list) { if (c > 3) break; if (favs.has(x.k)) { put(x, 'Favorin'); c++; } } }
+      if (n) for (const x of newOf(kindOf(list[0])).list.slice(0, 40)) { if (o.filter(q => q.nw).length > 3) break; const c = o.length; put(x, newOf(kindOf(x)).map.get(x).s === 'Yeni' ? 'Yeni eklendi' : 'Güncellendi'); if (o.length > c) o[c].nw = 1; }
       for (let j = 0; j < Math.min(n, 600) && o.length < MAXN; j++) put(list[(day + j * 131) % n], 'Bugünün önerisi');
       for (let j = 0; j < n && j < 3000 && o.length < MAXN; j++) put(list[j], 'Bugünün önerisi'); return o; };
     const sub = (x, w) => esc(x.g ? w + ', ' + String(x.g).trim() : w);
@@ -351,9 +352,9 @@ if (window.OG_PC !== 0) (() => {
     oLay(); if (!inner_()) return;
     if (tab === 'live') { const w = $('#list').clientWidth || 500, gap = 8; L.grid = true; L.cols = Math.max(1, Math.round(w / 255)); L.cardW = (w - 6 - gap * (L.cols - 1)) / L.cols; L.rowH = Math.round(Math.max(60, Math.min(72, innerHeight * .135))); $('#vs').style.height = Math.ceil(view.length / L.cols) * L.rowH + 'px'; const g = 'l' + L.cols + '|' + Math.round(L.cardW); if (g !== kgeo) { kgeo = g; lastRange = ''; requestAnimationFrame(() => { if (inner_()) paint(true); }); } return; }
     if (!L.grid) return;
-    /* iki sıra afiş tam sığsın */
-    const w = $('#list').clientWidth || 500, h = $('#list').clientHeight || 300, gap = 10, want = (h / 2 - gap) / 1.5;
-    L.cols = Math.max(3, Math.min(9, Math.round((w - 6 + gap) / (want + gap)))); L.cardW = (w - 6 - gap * (L.cols - 1)) / L.cols; L.rowH = Math.round(L.cardW * 1.5 + gap);
+    /* TV'de üç, telefonda iki sıra afiş tam sığsın */
+    const w = $('#list').clientWidth || 500, h = $('#list').clientHeight || 300, gap = 10, want = (h / (innerHeight > 440 ? 3 : 2) - gap) / 1.5;
+    L.cols = Math.max(3, Math.min(10, Math.round((w - 6 + gap) / (want + gap)))); L.cardW = (w - 6 - gap * (L.cols - 1)) / L.cols; L.rowH = Math.round(L.cardW * 1.5 + gap);
     $('#vs').style.height = Math.ceil(view.length / L.cols) * L.rowH + 'px';
     const g = L.cols + '|' + L.rowH; if (g !== kgeo) { kgeo = g; lastRange = ''; requestAnimationFrame(() => { if (inner_()) paint(true); }); }
   };

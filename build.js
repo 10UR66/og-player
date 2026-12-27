@@ -22,6 +22,6 @@ fs.writeFileSync(path.join(__dirname, 'ota/version.json'), JSON.stringify({
   ver,
   native: nativeVer,
   apk: `https://raw.githubusercontent.com/10UR66/og-player/indir/OG-Player-${ver}.apk`,
-  note: 'Yeni Kanallar, Filmler ve Diziler sayfaları'
+  note: 'Yeni eklenenler, otomatik yenileme, daha küçük afişler'
 }, null, 2) + '\n');
 console.log('dist/index.html & ota/app.html', (html.length / 1024).toFixed(0) + ' KB (v' + ver + ')');
