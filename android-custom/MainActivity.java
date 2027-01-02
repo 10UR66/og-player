@@ -117,20 +117,40 @@ public class MainActivity extends BridgeActivity {
     private TextView hudTitle;
     private TextView hudSub;
     private TextView hudTechBadge;
-    private TextView hudLiveBadge;
     private LinearLayout hudSeekRow;
     private SeekBar hudSeek;
     private TextView hudTime;
     private TextView hudDur;
-    private TextView btnPlayPause;
-    private TextView btnPrev;
-    private TextView btnNext;
-    private TextView btnBack10;
-    private TextView btnFwd10;
-    private TextView btnFmt;
+    private android.widget.ImageView btnPlayPause;
+    private android.widget.ImageView btnPrev;
+    private android.widget.ImageView btnNext;
+    private android.widget.ImageView btnBack10;
+    private android.widget.ImageView btnFwd10;
+    private android.widget.ImageView btnFav;
+    private android.widget.ImageView btnLock;
+    private android.widget.ImageView btnUnlock;
+    private FrameLayout lockLayer;
+    private LinearLayout hudMid;
+    private TextView btnList;
     private TextView btnDl;
+    private TextView btnRec;
+    private TextView btnNextEp;
+    private TextView hudLive;
+    private android.widget.ImageView hudLogo;
+    private android.widget.ImageView zapLogo;
+    static volatile String nextLogo = "", nextTitle = "";
+    static volatile boolean nextHasNext = false;
+    private String logoUrl = "";
+    private final java.util.concurrent.ExecutorService logoPool = java.util.concurrent.Executors.newSingleThreadExecutor();
     private TextView btnAspect;
-    private TextView btnFav;
+    private View errFirstBtn;
+    private TextView errAltBtn;
+    private boolean exoLocked = false;
+    private int liveFromMin = -1, liveToMin = -1;
+    private String hudDlId = "";
+    static volatile String nextDlId = "", nextDlState = "";
+    private Typeface fontMedium, fontBold;
+    private float ks = 0f;
     private LinearLayout exoZapBar;
     private TextView zapBadgeLogo;
     private TextView zapBadgeNo;
@@ -256,6 +276,17 @@ public class MainActivity extends BridgeActivity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (exoActive && !exoMini && event.getAction() == KeyEvent.ACTION_DOWN) {
             int code = event.getKeyCode();
+            if (exoLocked) {
+                if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_MUTE) return super.dispatchKeyEvent(event);
+                if (code == KeyEvent.KEYCODE_BACK) { setLocked(false); showExoHud(); } else showUnlock();
+                return true;
+            }
+            if (exoErrBox != null && exoErrBox.getVisibility() == View.VISIBLE
+                && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
+                View ef = getCurrentFocus();
+                if (ef == null || ef.getParent() != errFirstBtn.getParent()) { errFirstBtn.requestFocus(); return true; }
+                return super.dispatchKeyEvent(event);
+            }
             if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
                 if (exoHudVisible) {
                     hideExoHud();
@@ -362,34 +393,176 @@ public class MainActivity extends BridgeActivity {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
 
-    private TextView makePillBtn(String text, int bgColor, View.OnClickListener onClick) {
+    /* oynatıcı ölçüsü: telefonda 1, TV ekranında biraz daha büyük */
+    private int u(float v) {
+        if (ks == 0f) {
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            float w = Math.max(m.widthPixels, m.heightPixels) / m.density, h = Math.min(m.widthPixels, m.heightPixels) / m.density;
+            ks = Math.max(0.9f, Math.min(1.5f, Math.min(w / 800f, h / 360f)));
+        }
+        return Math.round(v * ks * getResources().getDisplayMetrics().density);
+    }
+
+    private Typeface font(boolean bold) {
+        if (fontMedium == null) {
+            try {
+                fontMedium = Typeface.createFromAsset(getAssets(), "fonts/Outfit-Medium.ttf");
+                fontBold = Typeface.createFromAsset(getAssets(), "fonts/Outfit-Bold.ttf");
+            } catch (Exception e) { fontMedium = Typeface.DEFAULT; fontBold = Typeface.DEFAULT_BOLD; }
+        }
+        return bold ? fontBold : fontMedium;
+    }
+
+    private void txt(TextView tv, float size, boolean bold) {
+        tv.setTypeface(font(bold));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, u(size));
+        tv.setIncludeFontPadding(false);
+    }
+
+    /* ince çizgili simge: 24 birimlik alanda çizgi ve dolgu yolları */
+    private class Ic extends android.graphics.drawable.Drawable {
+        private final android.graphics.Path line, fill;
+        private final String label;
+        private final int size;
+        private final int color;
+        private android.graphics.Path dot;
+        private float stroke = 1.6f;
+        private boolean halo = false;
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        Ic(String line, String fill, String label, int size, int color) {
+            this.line = path(line); this.fill = path(fill); this.label = label; this.size = size; this.color = color;
+            p.setColor(color);
+            p.setStrokeCap(android.graphics.Paint.Cap.ROUND); p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        }
+        Ic halo(float w) { halo = true; stroke = w; return this; }
+        Ic dot(String d) { dot = path(d); return this; }
+        private android.graphics.Path path(String d) {
+            if (d == null) return null;
+            try { return androidx.core.graphics.PathParser.createPathFromPathData(d); } catch (Exception e) { return null; }
+        }
+        @Override public void draw(android.graphics.Canvas c) {
+            c.save();
+            c.translate(getBounds().left, getBounds().top);
+            c.scale(getBounds().width() / 24f, getBounds().height() / 24f);
+            /* parlak görüntüde de okunsun diye altta ince koyu kenar */
+            if (halo) {
+                p.setColor(0x55000000);
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(stroke + 1.1f);
+                if (line != null) c.drawPath(line, p);
+                if (fill != null) c.drawPath(fill, p);
+            }
+            p.setColor(color);
+            p.setStrokeWidth(stroke);
+            if (line != null) { p.setStyle(android.graphics.Paint.Style.STROKE); c.drawPath(line, p); }
+            p.setStyle(halo ? android.graphics.Paint.Style.FILL_AND_STROKE : android.graphics.Paint.Style.FILL);
+            if (fill != null) c.drawPath(fill, p);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            if (dot != null) { p.setColor(0xFFFF3B4E); c.drawPath(dot, p); p.setColor(color); }
+            if (label != null) { p.setTypeface(font(true)); p.setTextSize(6.8f); p.setTextAlign(android.graphics.Paint.Align.CENTER); c.drawText(label, 12f, 15.1f, p); }
+            c.restore();
+        }
+        @Override public int getIntrinsicWidth() { return size; }
+        @Override public int getIntrinsicHeight() { return size; }
+        @Override public void setAlpha(int a) { p.setAlpha(a); }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { p.setColorFilter(f); }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    private static final String P_STAR = "M12,3.5l2.6,5.4 5.9,0.8 -4.3,4.1 1,5.9L12,16.9l-5.2,2.8 1,-5.9L3.5,9.7l5.9,-0.8z";
+    private static final String P_BACK = "M15,5l-7,7 7,7";
+    private static final String P_LOCK = "M7,11H17A2,2 0 0 1 19,13V18.5A2,2 0 0 1 17,20.5H7A2,2 0 0 1 5,18.5V13A2,2 0 0 1 7,11zM8,11V7.5a4,4 0 0 1 8,0V11";
+    private static final String P_UNLOCK = "M7,11H17A2,2 0 0 1 19,13V18.5A2,2 0 0 1 17,20.5H7A2,2 0 0 1 5,18.5V13A2,2 0 0 1 7,11zM8,11V7.5a4,4 0 0 1 7.8,-1.2";
+    private static final String P_RATIO = "M4,9V6.5A1.5,1.5 0 0 1 5.5,5H9M15,5h3.5A1.5,1.5 0 0 1 20,6.5V9M20,15v2.5a1.5,1.5 0 0 1 -1.5,1.5H15M9,19H5.5A1.5,1.5 0 0 1 4,17.5V15";
+    private static final String P_TRACK = "M6,5H18A3,3 0 0 1 21,8V16A3,3 0 0 1 18,19H6A3,3 0 0 1 3,16V8A3,3 0 0 1 6,5zM7,11h4M14,11h3M7,15h7M17,15h0.01";
+    private static final String P_LIST = "M9,6h11M9,12h11M9,18h11M4.5,6h0.01M4.5,12h0.01M4.5,18h0.01";
+    private static final String P_DL = "M12,4v11M7.5,11L12,15.5 16.5,11M5,20h14";
+    private static final String P_PLAY = "M8.5,6.2v11.6L17.6,12z";
+    private static final String P_PAUSE = "M8.5,6v12M15.5,6v12";
+    private static final String P_REC = "M3.5,12a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z", P_RECDOT = "M7.7,12a4.3,4.3 0 1 0 8.6,0a4.3,4.3 0 1 0 -8.6,0z", P_STOPDOT = "M8.5,8.5h7v7h-7z";
+    private static final String P_NEXTEP = "M4,6h11M4,11h11M4,16h6";
+
+    private android.widget.ImageView roundBtn(Ic icon, int size, int bg, String desc, View.OnClickListener onClick) {
+        android.widget.ImageView b = new android.widget.ImageView(this);
+        b.setImageDrawable(icon);
+        b.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        b.setContentDescription(desc);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setShape(GradientDrawable.OVAL);
+        gd.setColor(bg);
+        b.setBackground(gd);
+        b.setClickable(true);
+        b.setFocusable(true);
+        if (Build.VERSION.SDK_INT >= 26) b.setDefaultFocusHighlightEnabled(false);
+        final boolean white = bg == Color.WHITE;
+        b.setOnFocusChangeListener((v, f) -> {
+            gd.setStroke(f ? u(white ? 4 : 2.5f) : 0, white ? Color.parseColor("#2F7BFF") : Color.WHITE);
+            if (!white) gd.setColor(f ? Color.parseColor("#2F7BFF") : bg);
+        });
+        b.setOnClickListener(v -> { if (exoHudVisible) resetHudTimer(); onClick.onClick(v); });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    /* görüntünün üstünde duran kutusuz tuş; kumandayla gelince arkası aydınlanır */
+    private android.widget.ImageView bareBtn(Ic icon, int size, String desc, View.OnClickListener onClick) {
+        android.widget.ImageView b = roundBtn(icon, size, Color.TRANSPARENT, desc, onClick);
+        final GradientDrawable gd = (GradientDrawable) b.getBackground();
+        b.setOnFocusChangeListener((v, f) -> {
+            boolean on = f && !v.isInTouchMode();
+            gd.setColor(on ? 0x59FFFFFF : Color.TRANSPARENT);
+            gd.setStroke(on ? u(2) : 0, Color.WHITE);
+        });
+        return b;
+    }
+
+    private TextView bareOpt(String text, Ic icon, View.OnClickListener onClick) {
+        TextView tv = makePillBtn(text, null, Color.TRANSPARENT, onClick);
+        tv.setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null);
+        tv.setCompoundDrawablePadding(u(8));
+        tv.setPadding(u(12), 0, u(14), 0);
+        tv.setShadowLayer(u(3), 0, 0, 0xAA000000);
+        final GradientDrawable gd = (GradientDrawable) tv.getBackground();
+        tv.setOnFocusChangeListener((v, f) -> {
+            boolean on = f && !v.isInTouchMode();
+            gd.setColor(on ? 0x59FFFFFF : Color.TRANSPARENT);
+            gd.setStroke(on ? u(2) : 0, Color.WHITE);
+        });
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) tv.getLayoutParams();
+        lp.setMargins(0, 0, u(6), 0);
+        return tv;
+    }
+
+    private TextView makePillBtn(String text, String icon, int bgColor, View.OnClickListener onClick) {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        txt(tv, 13, false);
+        tv.setMaxLines(1);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(dp(14), dp(8), dp(14), dp(8));
+        tv.setPadding(u(16), 0, u(16), 0);
+        if (icon != null) {
+            tv.setCompoundDrawablesWithIntrinsicBounds(new Ic(icon, null, null, u(18), Color.WHITE), null, null, null);
+            tv.setCompoundDrawablePadding(u(8));
+        }
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(bgColor);
-        gd.setCornerRadius(dp(20));
-        gd.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
+        gd.setCornerRadius(u(18));
         tv.setBackground(gd);
         tv.setClickable(true);
         tv.setFocusable(true);
-        tv.setOnFocusChangeListener((v, hasFocus) -> {
-            gd.setStroke(dp(hasFocus ? 2 : 1), hasFocus ? Color.WHITE : Color.parseColor("#33FFFFFF"));
-            gd.setColor(hasFocus ? Color.parseColor("#FF5A3C") : bgColor);
+        if (Build.VERSION.SDK_INT >= 26) tv.setDefaultFocusHighlightEnabled(false);
+        tv.setOnFocusChangeListener((v, f) -> {
+            gd.setStroke(f ? u(2.5f) : 0, Color.WHITE);
+            gd.setColor(f && bgColor != Color.parseColor("#E5213F") ? Color.parseColor("#2F7BFF") : bgColor);
         });
         tv.setOnClickListener(v -> {
             if (exoHudVisible) resetHudTimer();
             onClick.onClick(v);
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        lp.setMargins(dp(4), 0, dp(4), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, u(36));
+        lp.setMargins(u(5), 0, u(5), 0);
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -417,7 +590,7 @@ public class MainActivity extends BridgeActivity {
         exoSpinner = new ProgressBar(this);
         exoSpinner.setIndeterminate(true);
         exoSpinner.setIndeterminateTintList(ColorStateList.valueOf(Color.WHITE));
-        FrameLayout.LayoutParams spLp = new FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER);
+        FrameLayout.LayoutParams spLp = new FrameLayout.LayoutParams(u(108), u(108), Gravity.CENTER);
         exoSpinner.setLayoutParams(spLp);
         exoSpinner.setVisibility(View.GONE);
         exoRoot.addView(exoSpinner);
@@ -428,26 +601,29 @@ public class MainActivity extends BridgeActivity {
         exoErrBox.setGravity(Gravity.CENTER_HORIZONTAL);
         exoErrBox.setPadding(dp(22), dp(18), dp(22), dp(18));
         GradientDrawable errBg = new GradientDrawable();
-        errBg.setColor(Color.parseColor("#EB0F141E"));
+        errBg.setColor(Color.parseColor("#F20B2A66"));
         errBg.setCornerRadius(dp(16));
         errBg.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
         exoErrBox.setBackground(errBg);
         exoErrText = new TextView(this);
         exoErrText.setTextColor(Color.WHITE);
-        exoErrText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        txt(exoErrText, 15, false);
         exoErrText.setGravity(Gravity.CENTER);
         exoErrText.setPadding(0, 0, 0, dp(12));
         exoErrBox.addView(exoErrText);
         LinearLayout errBtns = new LinearLayout(this);
         errBtns.setOrientation(LinearLayout.HORIZONTAL);
         errBtns.setGravity(Gravity.CENTER);
-        errBtns.addView(makePillBtn("Tekrar Dene", Color.parseColor("#F0403F"), v -> {
+        TextView retry = makePillBtn("Tekrar dene", null, Color.parseColor("#E5213F"), v -> {
             exoErrBox.setVisibility(View.GONE);
             exoRetries = 0;
             reconnectLiveStream();
-        }));
-        errBtns.addView(makePillBtn("TS ⇄ HLS", Color.parseColor("#C92F45"), v -> switchToAltFormat(true)));
-        errBtns.addView(makePillBtn("Kapat", Color.parseColor("#33FFFFFF"), v -> {
+        });
+        errFirstBtn = retry;
+        errBtns.addView(retry);
+        errAltBtn = makePillBtn("Diğer biçimi dene", null, Color.parseColor("#33FFFFFF"), v -> switchToAltFormat(true));
+        errBtns.addView(errAltBtn);
+        errBtns.addView(makePillBtn("Kapat", null, Color.parseColor("#33FFFFFF"), v -> {
             setWebViewHidden(false);
             emitExoEvent("close", makePosObj());
         }));
@@ -457,7 +633,6 @@ public class MainActivity extends BridgeActivity {
         );
         exoErrBox.setLayoutParams(errLp);
         exoErrBox.setVisibility(View.GONE);
-        exoRoot.addView(exoErrBox);
 
         // Fullscreen HUD
         exoHud = new FrameLayout(this);
@@ -466,94 +641,142 @@ public class MainActivity extends BridgeActivity {
         ));
         exoHud.setVisibility(View.GONE);
 
-        // Top bar
+        final int dark = Color.parseColor("#CC1F3358");
+        // Üst: geri, ad, favori, ekran kilidi
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(20), dp(16), dp(20), dp(16));
-        GradientDrawable topGrad = new GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[] { Color.parseColor("#CC000000"), Color.TRANSPARENT }
-        );
-        topBar.setBackground(topGrad);
-        topBar.addView(makePillBtn("← Geri", Color.parseColor("#44000000"), v -> {
+        topBar.setPadding(u(20), u(10), u(20), u(34));
+        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { Color.parseColor("#B8000000"), Color.TRANSPARENT }));
+        topBar.addView(bareBtn(new Ic(P_BACK, null, null, u(22), Color.WHITE).halo(1.7f), u(44), "Geri", v -> {
             setWebViewHidden(false);
             emitExoEvent("close", makePosObj());
         }));
-
+        hudLogo = new android.widget.ImageView(this);
+        hudLogo.setAdjustViewBounds(true);
+        hudLogo.setMaxWidth(u(70));
+        hudLogo.setMaxHeight(u(30));
+        hudLogo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams hlLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, u(30));
+        hlLp.leftMargin = u(6);
+        hudLogo.setVisibility(View.GONE);
+        topBar.addView(hudLogo, hlLp);
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
-        titleCol.setPadding(dp(12), 0, dp(12), 0);
-        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        titleCol.setLayoutParams(tcLp);
+        titleCol.setPadding(u(12), 0, u(12), 0);
+        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         hudTitle = new TextView(this);
         hudTitle.setTextColor(Color.WHITE);
-        hudTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        hudTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        txt(hudTitle, 18, true);
         hudTitle.setSingleLine(true);
         hudTitle.setEllipsize(TextUtils.TruncateAt.END);
         hudSub = new TextView(this);
-        hudSub.setTextColor(Color.parseColor("#CCFFFFFF"));
-        hudSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        hudSub.setTextColor(Color.parseColor("#E6FFFFFF"));
+        txt(hudSub, 13, false);
+        hudSub.setPadding(0, u(3), 0, 0);
         hudSub.setSingleLine(true);
         hudSub.setEllipsize(TextUtils.TruncateAt.END);
-        titleCol.addView(hudTitle);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams htLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleRow.addView(hudTitle, htLp);
+        hudLive = new TextView(this);
+        hudLive.setText("CANLI");
+        hudLive.setTextColor(Color.WHITE);
+        txt(hudLive, 9.5f, true);
+        hudLive.setPadding(u(6), u(3), u(6), u(3));
+        GradientDrawable liveBg = new GradientDrawable();
+        liveBg.setColor(Color.parseColor("#E5213F"));
+        liveBg.setCornerRadius(u(5));
+        hudLive.setBackground(liveBg);
+        LinearLayout.LayoutParams hvLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hvLp.leftMargin = u(9);
+        titleRow.addView(hudLive, hvLp);
+        hudTitle.setMaxWidth(u(430));
+        hudTitle.setShadowLayer(u(3), 0, 0, 0xAA000000);
+        hudSub.setShadowLayer(u(3), 0, 0, 0xAA000000);
+        titleCol.addView(titleRow);
         titleCol.addView(hudSub);
         topBar.addView(titleCol);
-
         hudTechBadge = new TextView(this);
-        hudTechBadge.setText("EXO · TS");
-        hudTechBadge.setTextColor(Color.parseColor("#93C5FD"));
-        hudTechBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        hudTechBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        hudTechBadge.setPadding(dp(10), dp(6), dp(10), dp(6));
-        GradientDrawable techBg = new GradientDrawable();
-        techBg.setColor(Color.parseColor("#551E3A8A"));
-        techBg.setCornerRadius(dp(14));
-        techBg.setStroke(dp(1), Color.parseColor("#6660A5FA"));
-        hudTechBadge.setBackground(techBg);
-        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tbLp.setMargins(0, 0, dp(6), 0);
-        hudTechBadge.setLayoutParams(tbLp);
+        hudTechBadge.setTextColor(Color.parseColor("#CCFFFFFF"));
+        txt(hudTechBadge, 12, false);
+        hudTechBadge.setPadding(0, 0, u(14), 0);
         topBar.addView(hudTechBadge);
-
-        btnFmt = makePillBtn("TS ⇄ HLS", Color.parseColor("#44000000"), v -> switchToAltFormat(true));
-        topBar.addView(btnFmt);
-        btnDl = makePillBtn("⬇ İndir", Color.parseColor("#F0403F"), v -> {
-            btnDl.setText("⏳ Sırada");
-            emitExoEvent("dlCurrent", new JSObject());
+        btnFav = bareBtn(new Ic(P_STAR, null, null, u(22), Color.WHITE).halo(1.7f), u(44), "Favori", v -> {
+            exoIsFav = !exoIsFav;
+            updateFavLabel();
+            emitExoEvent("fav", new JSObject());
         });
-        topBar.addView(btnDl);
-        topBar.addView(makePillBtn("Ses / Alt", Color.parseColor("#44000000"), v -> openTracksDialog()));
-        btnAspect = makePillBtn("Tam", Color.parseColor("#44000000"), v -> cycleAspect());
-        topBar.addView(btnAspect);
-        exoHud.addView(topBar, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
-        ));
+        topBar.addView(btnFav);
+        btnLock = bareBtn(new Ic(P_UNLOCK, null, null, u(22), Color.WHITE).halo(1.7f), u(44), "Ekranı kilitle", v -> setLocked(true));
+        ((LinearLayout.LayoutParams) btnLock.getLayoutParams()).leftMargin = u(4);
+        btnLock.setVisibility(isTouchPhone() ? View.VISIBLE : View.GONE);
+        topBar.addView(btnLock);
+        exoHud.addView(topBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
-        // Bottom bar
+        // Orta: canlıda önceki ve sonraki kanal, filmde 10 saniye geri ve ileri
+        hudMid = new LinearLayout(this);
+        hudMid.setOrientation(LinearLayout.HORIZONTAL);
+        hudMid.setGravity(Gravity.CENTER);
+        btnPrev = bareBtn(new Ic("M6,6.5v11", "M17.5,6.5v11L9,12z", null, u(42), Color.WHITE).halo(1.4f), u(66), "Önceki kanal", v -> {
+            JSObject d = new JSObject(); d.put("d", -1); emitExoEvent("step", d);
+        });
+        btnBack10 = bareBtn(new Ic("M4.5,12.5a7.5,7.5 0 1 0 2.8,-5.8M7.8,3.2L7,7l3.9,0.6", null, "10", u(42), Color.WHITE).halo(1.4f), u(66), "10 saniye geri", v -> {
+            if (exoPlayer != null) exoPlayer.seekTo(Math.max(0, exoPlayer.getCurrentPosition() - 10000L));
+        });
+        btnPlayPause = bareBtn(playIcon(true), u(100), "Duraklat", v -> togglePlayPause());
+        btnFwd10 = bareBtn(new Ic("M19.5,12.5a7.5,7.5 0 1 1 -2.8,-5.8M16.2,3.2L17,7l-3.9,0.6", null, "10", u(42), Color.WHITE).halo(1.4f), u(66), "10 saniye ileri", v -> {
+            if (exoPlayer != null) exoPlayer.seekTo(exoPlayer.getCurrentPosition() + 10000L);
+        });
+        btnNext = bareBtn(new Ic("M18,6.5v11", "M6.5,6.5v11L15,12z", null, u(42), Color.WHITE).halo(1.4f), u(66), "Sonraki kanal", v -> {
+            JSObject d = new JSObject(); d.put("d", 1); emitExoEvent("step", d);
+        });
+        LinearLayout.LayoutParams ppLp = (LinearLayout.LayoutParams) btnPlayPause.getLayoutParams();
+        ppLp.leftMargin = u(56);
+        ppLp.rightMargin = u(56);
+        hudMid.addView(btnPrev);
+        hudMid.addView(btnBack10);
+        hudMid.addView(btnPlayPause);
+        hudMid.addView(btnFwd10);
+        hudMid.addView(btnNext);
+        exoHud.addView(hudMid, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        // Alt: süre çubuğu ve seçenekler
         LinearLayout botWrap = new LinearLayout(this);
         botWrap.setOrientation(LinearLayout.VERTICAL);
-        botWrap.setPadding(dp(20), dp(18), dp(20), dp(16));
-        GradientDrawable botGrad = new GradientDrawable(
-            GradientDrawable.Orientation.BOTTOM_TOP,
-            new int[] { Color.parseColor("#DD000000"), Color.TRANSPARENT }
-        );
-        botWrap.setBackground(botGrad);
-
+        botWrap.setPadding(u(20), u(30), u(20), u(9));
+        botWrap.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] { Color.parseColor("#D0000000"), Color.TRANSPARENT }));
         hudSeekRow = new LinearLayout(this);
         hudSeekRow.setOrientation(LinearLayout.HORIZONTAL);
         hudSeekRow.setGravity(Gravity.CENTER_VERTICAL);
-        hudSeekRow.setPadding(0, 0, 0, dp(8));
+        hudSeekRow.setPadding(u(12), 0, u(12), u(4));
         hudTime = new TextView(this);
         hudTime.setTextColor(Color.WHITE);
-        hudTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        txt(hudTime, 13, false);
         hudTime.setText("0:00");
         hudSeek = new SeekBar(this);
         hudSeek.setMax(1000);
         hudSeek.setKeyProgressIncrement(20);
-        hudSeek.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#4C8DFF")));
+        hudSeek.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#FF3B4E")));
+        hudSeek.setProgressBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#99FFFFFF")));
         hudSeek.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        hudSeek.setSplitTrack(false);
+        if (Build.VERSION.SDK_INT >= 23) {
+            GradientDrawable trk = new GradientDrawable(), fil = new GradientDrawable();
+            trk.setColor(Color.parseColor("#59FFFFFF")); trk.setCornerRadius(u(3));
+            fil.setColor(Color.parseColor("#FF3B4E")); fil.setCornerRadius(u(3));
+            android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {
+                trk, new android.graphics.drawable.ClipDrawable(fil, Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL) });
+            ld.setId(0, android.R.id.background);
+            ld.setId(1, android.R.id.progress);
+            for (int i = 0; i < 2; i++) { ld.setLayerHeight(i, u(4)); ld.setLayerGravity(i, Gravity.CENTER_VERTICAL | Gravity.FILL_HORIZONTAL); }
+            hudSeek.setProgressTintList(null);
+            hudSeek.setProgressBackgroundTintList(null);
+            hudSeek.setProgressDrawable(ld);
+        }
+        hudSeek.setOnTouchListener((v, e) -> exoLive);
         LinearLayout.LayoutParams skLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         skLp.setMargins(dp(10), 0, dp(10), 0);
         hudSeek.setLayoutParams(skLp);
@@ -588,66 +811,53 @@ public class MainActivity extends BridgeActivity {
         });
         hudDur = new TextView(this);
         hudDur.setTextColor(Color.WHITE);
-        hudDur.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        txt(hudDur, 13, false);
         hudDur.setText("0:00");
         hudSeekRow.addView(hudTime);
         hudSeekRow.addView(hudSeek);
         hudSeekRow.addView(hudDur);
         botWrap.addView(hudSeekRow);
 
-        LinearLayout ctrlRow = new LinearLayout(this);
-        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
-        ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        hudLiveBadge = new TextView(this);
-        hudLiveBadge.setText("CANLI");
-        hudLiveBadge.setTextColor(Color.WHITE);
-        hudLiveBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        hudLiveBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        hudLiveBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
-        GradientDrawable liveBg = new GradientDrawable();
-        liveBg.setColor(Color.parseColor("#EF4444"));
-        liveBg.setCornerRadius(dp(6));
-        hudLiveBadge.setBackground(liveBg);
-        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lvLp.setMargins(0, 0, dp(10), 0);
-        hudLiveBadge.setLayoutParams(lvLp);
-        ctrlRow.addView(hudLiveBadge);
-
-        btnPrev = makePillBtn("◀ Önceki", Color.parseColor("#33FFFFFF"), v -> {
-            JSObject d = new JSObject(); d.put("d", -1); emitExoEvent("step", d);
+        LinearLayout optRow = new LinearLayout(this);
+        optRow.setOrientation(LinearLayout.HORIZONTAL);
+        optRow.setGravity(Gravity.CENTER_VERTICAL);
+        btnRec = bareOpt("Kaydet", recIcon(false), v -> { if (rec == null) startRec(); else stopRec("user"); });
+        optRow.addView(btnRec);
+        btnList = bareOpt("Kanal listesi", new Ic(P_LIST, null, null, u(20), Color.WHITE).halo(1.7f), v -> {
+            setWebViewHidden(false);
+            emitExoEvent("list", makePosObj());
         });
-        btnBack10 = makePillBtn("-10 sn", Color.parseColor("#33FFFFFF"), v -> {
-            if (exoPlayer != null) exoPlayer.seekTo(Math.max(0, exoPlayer.getCurrentPosition() - 10000L));
+        optRow.addView(btnList);
+        btnDl = bareOpt("İndir", new Ic(P_DL, null, null, u(20), Color.WHITE).halo(1.7f), v -> {
+            if (!"İndir".contentEquals(btnDl.getText())) return;
+            btnDl.setText("Sırada");
+            emitExoEvent("dlCurrent", new JSObject());
         });
-        btnPlayPause = makePillBtn("⏸ Duraklat", Color.parseColor("#F0403F"), v -> togglePlayPause());
-        btnFwd10 = makePillBtn("+10 sn", Color.parseColor("#33FFFFFF"), v -> {
-            if (exoPlayer != null) exoPlayer.seekTo(exoPlayer.getCurrentPosition() + 10000L);
-        });
-        btnNext = makePillBtn("Sonraki ▶", Color.parseColor("#33FFFFFF"), v -> {
+        optRow.addView(btnDl);
+        optRow.addView(bareOpt("Ses ve altyazı", new Ic(P_TRACK, null, null, u(20), Color.WHITE).halo(1.7f), v -> openTracksDialog()));
+        btnAspect = bareOpt("Tam ekran", new Ic(P_RATIO, null, null, u(20), Color.WHITE).halo(1.7f), v -> cycleAspect());
+        optRow.addView(btnAspect);
+        View optGap = new View(this);
+        optRow.addView(optGap, new LinearLayout.LayoutParams(0, 1, 1f));
+        btnNextEp = bareOpt("Sonraki bölüm", new Ic(P_NEXTEP, "M14.5,14v6l5,-3z", null, u(20), Color.WHITE).halo(1.7f), v -> {
             JSObject d = new JSObject(); d.put("d", 1); emitExoEvent("step", d);
         });
-        ctrlRow.addView(btnPrev);
-        ctrlRow.addView(btnBack10);
-        ctrlRow.addView(btnPlayPause);
-        ctrlRow.addView(btnFwd10);
-        ctrlRow.addView(btnNext);
-
-        View spacer = new View(this);
-        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
-        ctrlRow.addView(spacer);
-        btnFav = makePillBtn("☆ Favori", Color.parseColor("#33FFFFFF"), v -> {
-            exoIsFav = !exoIsFav;
-            updateFavLabel();
-            emitExoEvent("fav", new JSObject());
-        });
-        ctrlRow.addView(btnFav);
-
-        botWrap.addView(ctrlRow);
-        exoHud.addView(botWrap, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
-        ));
+        ((LinearLayout.LayoutParams) btnNextEp.getLayoutParams()).rightMargin = 0;
+        optRow.addView(btnNextEp);
+        botWrap.addView(optRow);
+        exoHud.addView(botWrap, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         exoRoot.addView(exoHud);
+        exoRoot.addView(exoErrBox);
+
+        // Ekran kilidi: dokunuşlar boşa gider, yalnızca kilit açma tuşu görünür
+        lockLayer = new FrameLayout(this);
+        lockLayer.setClickable(true);
+        lockLayer.setVisibility(View.GONE);
+        btnUnlock = roundBtn(new Ic(P_LOCK, null, null, u(24), Color.WHITE), u(58), dark, "Kilidi aç", v -> setLocked(false));
+        FrameLayout.LayoutParams ulLp = new FrameLayout.LayoutParams(u(58), u(58), Gravity.END | Gravity.CENTER_VERTICAL);
+        ulLp.rightMargin = u(34);
+        lockLayer.addView(btnUnlock, ulLp);
+        lockLayer.setOnClickListener(v -> showUnlock());
 
         // Sleek bottom Zapping Info Banner (auto-hides after 4s, never blocks Up/Down zapping)
         exoZapBar = new LinearLayout(this);
@@ -655,9 +865,9 @@ public class MainActivity extends BridgeActivity {
         exoZapBar.setGravity(Gravity.CENTER_VERTICAL);
         exoZapBar.setPadding(dp(16), dp(12), dp(18), dp(12));
         GradientDrawable zapBg = new GradientDrawable();
-        zapBg.setColor(Color.parseColor("#EB0D173B"));
+        zapBg.setColor(Color.parseColor("#F00A1F4A"));
         zapBg.setCornerRadius(dp(18));
-        zapBg.setStroke(dp(1), Color.parseColor("#5560A5FA"));
+        zapBg.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
         exoZapBar.setBackground(zapBg);
         exoZapBar.setVisibility(View.GONE);
 
@@ -676,6 +886,13 @@ public class MainActivity extends BridgeActivity {
         zapBadgeLogo.setLayoutParams(zlLp);
         exoZapBar.addView(zapBadgeLogo);
 
+        zapLogo = new android.widget.ImageView(this);
+        zapLogo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        zapLogo.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ziLp = new LinearLayout.LayoutParams(u(64), u(46));
+        ziLp.setMargins(0, 0, u(12), 0);
+        exoZapBar.addView(zapLogo, ziLp);
+
         zapBadgeNo = new TextView(this);
         zapBadgeNo.setText("1");
         zapBadgeNo.setTextColor(Color.WHITE);
@@ -685,7 +902,7 @@ public class MainActivity extends BridgeActivity {
         zapBadgeNo.setMinWidth(dp(34));
         zapBadgeNo.setPadding(dp(8), dp(6), dp(8), dp(6));
         GradientDrawable noBg = new GradientDrawable();
-        noBg.setColor(Color.parseColor("#FF5A3C"));
+        noBg.setColor(Color.parseColor("#1D5BE0"));
         noBg.setCornerRadius(dp(8));
         zapBadgeNo.setBackground(noBg);
         LinearLayout.LayoutParams znLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -726,7 +943,7 @@ public class MainActivity extends BridgeActivity {
         zapProgWrap.setLayoutParams(pwLp);
         zapProgFill = new View(this);
         GradientDrawable pFill = new GradientDrawable();
-        pFill.setColor(Color.parseColor("#60A5FA"));
+        pFill.setColor(Color.parseColor("#FF3B4E"));
         pFill.setCornerRadius(dp(3));
         zapProgFill.setBackground(pFill);
         zapProgFill.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f));
@@ -744,8 +961,8 @@ public class MainActivity extends BridgeActivity {
         zapMid.addView(zapNext);
 
         TextView zapHint = new TextView(this);
-        zapHint.setText("▲▼ Kanal  ·  ◀ Ses / Altyazı  ·  OK Menü  ·  ▶ Görüntü oranı");
-        zapHint.setTextColor(Color.parseColor("#93C5FD"));
+        zapHint.setText("▲▼ Kanal     ◀ Ses ve altyazı     OK Menü     ▶ Ekran oranı");
+        zapHint.setTextColor(Color.parseColor("#D6E6FF"));
         zapHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         zapHint.setSingleLine(true);
         zapHint.setPadding(0, dp(4), 0, 0);
@@ -763,7 +980,7 @@ public class MainActivity extends BridgeActivity {
         zapRight.addView(zapNoRight);
 
         zapStateRight = new TextView(this);
-        zapStateRight.setText("BAĞLANIYOR");
+        zapStateRight.setText("Bağlanıyor");
         zapStateRight.setTextColor(Color.parseColor("#FACC15"));
         zapStateRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
         zapStateRight.setTypeface(Typeface.DEFAULT_BOLD);
@@ -784,11 +1001,15 @@ public class MainActivity extends BridgeActivity {
         zapRight.addView(zapAspectRight);
         exoZapBar.addView(zapRight);
 
+        txt(zapBadgeLogo, 15, true); txt(zapBadgeNo, 14, true); txt(zapTitle, 18, true); txt(zapCur, 13, false);
+        txt(zapNext, 12, false); txt(zapHint, 11, false); txt(zapStateRight, 12, false); txt(zapResRight, 13, false); txt(zapAspectRight, 12, false);
+        zapNext.setTextColor(Color.parseColor("#D6E6FF")); zapAspectRight.setTextColor(Color.parseColor("#D6E6FF"));
         FrameLayout.LayoutParams zbLp = new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
         );
         zbLp.setMargins(dp(24), 0, dp(24), dp(20));
         exoRoot.addView(exoZapBar, zbLp);
+        exoRoot.addView(lockLayer, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Tap video: mini -> expand to fullscreen; fullscreen -> toggle HUD on/off cleanly
         playerView.setOnClickListener(v -> {
@@ -827,10 +1048,7 @@ public class MainActivity extends BridgeActivity {
 
     private void updateTechBadge() {
         if (hudTechBadge == null) return;
-        String txt = "EXO · " + exoFmtLabel
-            + (exoResLabel.isEmpty() ? "" : " · " + exoResLabel)
-            + (exoDecLabel.isEmpty() ? "" : " · " + exoDecLabel);
-        hudTechBadge.setText(txt);
+        hudTechBadge.setText(exoResLabel);
     }
 
     private MediaItem buildMediaItem(String url, boolean isLive) {
@@ -910,7 +1128,7 @@ public class MainActivity extends BridgeActivity {
 
         DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this, extractors)
-            .setDataSourceFactory(dataSourceFactory);
+            .setDataSourceFactory(() -> new TeeSource(dataSourceFactory.createDataSource()));
 
         MediaCodecSelector hwFirstSelector = (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
             List<MediaCodecInfo> all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
@@ -973,7 +1191,7 @@ public class MainActivity extends BridgeActivity {
                     bufferingSinceMs = System.currentTimeMillis();
                     exoSpinner.setVisibility(View.VISIBLE);
                     if (zapStateRight != null) {
-                        zapStateRight.setText("BAĞLANIYOR");
+                        zapStateRight.setText("Bağlanıyor");
                         zapStateRight.setTextColor(Color.parseColor("#FACC15"));
                     }
                 } else if (state == Player.STATE_READY) {
@@ -983,7 +1201,7 @@ public class MainActivity extends BridgeActivity {
                     exoSpinner.setVisibility(View.GONE);
                     exoErrBox.setVisibility(View.GONE);
                     if (zapStateRight != null) {
-                        zapStateRight.setText("OYNATILIYOR");
+                        zapStateRight.setText("Oynatılıyor");
                         zapStateRight.setTextColor(Color.parseColor("#4ADE80"));
                     }
                     updatePlayPauseLabel();
@@ -1053,8 +1271,12 @@ public class MainActivity extends BridgeActivity {
                 }
                 exoSpinner.setVisibility(View.GONE);
                 if (!exoMini) {
-                    exoErrText.setText("Yayın açılamadı (" + error.getErrorCodeName() + ").\nTekrar deneyin veya üstten TS ⇄ HLS değiştirin.");
+                    exoErrText.setText("Yayın açılamadı (" + error.getErrorCodeName() + ").\nTekrar dene ya da başka bir kanal seç.");
+                    hideExoHud();
+                    hideZapBar();
+                    errAltBtn.setVisibility(exoLive && !exoAltUrl.isEmpty() ? View.VISIBLE : View.GONE);
                     exoErrBox.setVisibility(View.VISIBLE);
+                    errFirstBtn.requestFocus();
                 }
                 JSObject err = new JSObject();
                 err.put("code", error.getErrorCodeName());
@@ -1093,7 +1315,14 @@ public class MainActivity extends BridgeActivity {
         updateTechBadge();
         updateFavLabel();
 
-        String safeTitle = title != null ? title : "";
+        if (rec != null && !url.equals(recUrl)) stopRec("zap");
+        synchronized (ringLock) { ringPos = 0; ringLen = 0; }
+        String safeTitle = nextTitle != null && !nextTitle.isEmpty() ? nextTitle : title != null ? title : "";
+        hudLive.setVisibility(isLive ? View.VISIBLE : View.GONE);
+        btnNextEp.setVisibility(!isLive && nextHasNext ? View.VISIBLE : View.GONE);
+        btnRec.setVisibility(isLive ? View.VISIBLE : View.GONE);
+        updateRecUi();
+        loadLogo(isLive ? nextLogo : "");
         hudTitle.setText(safeTitle);
         hudSub.setText(sub != null ? sub : "");
         if (zapTitle != null) {
@@ -1103,7 +1332,7 @@ public class MainActivity extends BridgeActivity {
             boolean hasNo = chNo != null && !chNo.isEmpty();
             zapBadgeNo.setVisibility(hasNo ? View.VISIBLE : View.GONE);
             zapBadgeNo.setText(hasNo ? chNo : "");
-            zapNoRight.setVisibility(hasNo ? View.VISIBLE : View.GONE);
+            zapNoRight.setVisibility(View.GONE);
             zapNoRight.setText(hasNo ? "N° " + chNo : "");
             zapTitle.setText(safeTitle);
             String curTxt = epgCur != null && !epgCur.isEmpty() ? epgCur : (sub != null ? sub : "");
@@ -1121,22 +1350,36 @@ public class MainActivity extends BridgeActivity {
             } else {
                 zapProgWrap.setVisibility(View.GONE);
             }
-            zapStateRight.setText("BAĞLANIYOR");
+            zapStateRight.setText("Bağlanıyor");
             zapStateRight.setTextColor(Color.parseColor("#FACC15"));
             zapResRight.setText("");
         }
-        hudLiveBadge.setVisibility(isLive ? View.VISIBLE : View.GONE);
-        hudSeekRow.setVisibility(isLive ? View.GONE : View.VISIBLE);
+        setLocked(false);
+        liveFromMin = liveToMin = -1;
+        if (isLive && epgCur != null) {
+            Matcher em = Pattern.compile("^(\\d{1,2}):(\\d{2})\\s*[–-]\\s*(\\d{1,2}):(\\d{2})\\s*(.*)$").matcher(epgCur);
+            if (em.find()) {
+                liveFromMin = Integer.parseInt(em.group(1)) * 60 + Integer.parseInt(em.group(2));
+                liveToMin = Integer.parseInt(em.group(3)) * 60 + Integer.parseInt(em.group(4));
+                hudTime.setText(em.group(1) + ":" + em.group(2));
+                hudDur.setText(em.group(3) + ":" + em.group(4));
+                hudSub.setText(em.group(5));
+            }
+        } else if (!isLive) { hudTime.setText("0:00"); hudDur.setText("0:00"); hudSeek.setProgress(0); }
+        hudSub.setVisibility(hudSub.getText().length() > 0 ? View.VISIBLE : View.GONE);
+        hudSeekRow.setVisibility(isLive && liveFromMin < 0 ? View.GONE : View.VISIBLE);
+        hudSeek.setFocusable(!isLive);
+        if (hudSeek.getThumb() != null) hudSeek.getThumb().mutate().setAlpha(isLive ? 0 : 255);
+        updateLiveBar();
         btnBack10.setVisibility(isLive ? View.GONE : View.VISIBLE);
         btnFwd10.setVisibility(isLive ? View.GONE : View.VISIBLE);
         btnPrev.setVisibility(isLive ? View.VISIBLE : View.GONE);
         btnNext.setVisibility(isLive ? View.VISIBLE : View.GONE);
-        if (btnFmt != null) btnFmt.setVisibility(isLive && !exoAltUrl.isEmpty() ? View.VISIBLE : View.GONE);
-        if (btnDl != null) {
-            boolean showDl = !isLive && url != null && !url.startsWith("file://");
-            btnDl.setVisibility(showDl ? View.VISIBLE : View.GONE);
-            btnDl.setText("⬇ İndir");
-        }
+        btnList.setVisibility(isLive ? View.VISIBLE : View.GONE);
+        boolean showDl = !isLive && url != null && !url.startsWith("file://") && !url.contains(".m3u8");
+        btnDl.setVisibility(showDl ? View.VISIBLE : View.GONE);
+        hudDlId = nextDlId;
+        btnDl.setText("done".equals(nextDlState) ? "İndirildi" : "act".equals(nextDlState) ? "İndiriliyor" : "İndir");
         exoErrBox.setVisibility(View.GONE);
         exoSpinner.setVisibility(View.VISIBLE);
 
@@ -1148,7 +1391,9 @@ public class MainActivity extends BridgeActivity {
             playerFullscreen = true;
             setWebViewHidden(true);
             applyImmersive(this, true);
-            if (isLive) {
+            if (isLive && exoHudVisible) {
+                showExoHud();
+            } else if (isLive) {
                 hideExoHud();
                 showZapBar();
             } else {
@@ -1162,6 +1407,7 @@ public class MainActivity extends BridgeActivity {
         }
 
         exoPlayer.stop();
+        mainHandler.postDelayed(() -> { synchronized (ringLock) { if (rec == null) { ringPos = 0; ringLen = 0; } } }, 250L); /* önceki kanalın son baytları karışmasın */
         exoPlayer.setMediaItem(buildMediaItem(url, isLive));
         exoPlayer.prepare();
         if (!isLive && resumeMs > 5000L) {
@@ -1228,6 +1474,7 @@ public class MainActivity extends BridgeActivity {
         mainHandler.removeCallbacks(retryTask);
         mainHandler.removeCallbacks(tickTask);
         mainHandler.removeCallbacks(stallWatchdogTask);
+        if (rec != null) stopRec("close");
         if (exoActive) emitProgress();
         exoActive = false;
         exoMini = false;
@@ -1235,6 +1482,8 @@ public class MainActivity extends BridgeActivity {
         exoAltUrl = "";
         bufferingSinceMs = 0L;
         hideZapBar();
+        setLocked(false);
+        hideExoHud();
         setWebViewHidden(false);
         if (exoPlayer != null) {
             try { exoPlayer.stop(); exoPlayer.clearMediaItems(); } catch (Exception ignored) {}
@@ -1264,7 +1513,7 @@ public class MainActivity extends BridgeActivity {
             else playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
         }
         if (btnAspect != null) {
-            btnAspect.setText("cover".equals(aspect) ? "Doldur" : "contain".equals(aspect) ? "16:9" : "Tam");
+            btnAspect.setText("cover".equals(aspect) ? "Doldur" : "contain".equals(aspect) ? "Orijinal oran" : "Tam ekran");
         }
         if (zapAspectRight != null) {
             zapAspectRight.setText("cover".equals(aspect) ? "Doldur (Yakın)" : "contain".equals(aspect) ? "Sığdır (Orijinal)" : "Tam Ekran");
@@ -1286,15 +1535,59 @@ public class MainActivity extends BridgeActivity {
         updatePlayPauseLabel();
     }
 
+    private Ic playIcon(boolean pause) {
+        return pause ? new Ic(P_PAUSE, null, null, u(82), Color.WHITE).halo(2.7f) : new Ic(null, P_PLAY, null, u(82), Color.WHITE).halo(1.4f);
+    }
+
     private void updatePlayPauseLabel() {
         if (btnPlayPause == null || exoPlayer == null) return;
-        btnPlayPause.setText(exoPlayer.isPlaying() ? "⏸ Duraklat" : "▶ Oynat");
+        boolean on = exoPlayer.getPlayWhenReady() && exoPlayer.getPlaybackState() != Player.STATE_ENDED;
+        btnPlayPause.setImageDrawable(playIcon(on));
+        btnPlayPause.setContentDescription(on ? "Duraklat" : "Oynat");
     }
 
     private void updateFavLabel() {
         if (btnFav == null) return;
-        btnFav.setText(exoIsFav ? "★ Favoride" : "☆ Favori");
-        btnFav.setTextColor(exoIsFav ? Color.parseColor("#FACC15") : Color.WHITE);
+        int col = Color.parseColor("#FFC400");
+        btnFav.setImageDrawable(exoIsFav ? new Ic(P_STAR, P_STAR, null, u(22), col).halo(1.7f) : new Ic(P_STAR, null, null, u(22), Color.WHITE).halo(1.7f));
+    }
+
+    /* canlı yayında şu anki programın ne kadarının geçtiği */
+    private void updateLiveBar() {
+        if (!exoLive || liveFromMin < 0 || hudSeek == null) return;
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        int now = c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE);
+        int len = (liveToMin - liveFromMin + 1440) % 1440, gone = (now - liveFromMin + 1440) % 1440;
+        hudSeek.setProgress(len <= 0 ? 0 : Math.min(1000, gone * 1000 / len));
+    }
+
+    private boolean isTouchPhone() {
+        android.content.pm.PackageManager pm = getPackageManager();
+        return pm.hasSystemFeature("android.hardware.touchscreen") && !pm.hasSystemFeature("android.software.leanback");
+    }
+
+    private final Runnable hideUnlockTask = () -> { if (btnUnlock != null) btnUnlock.setVisibility(View.INVISIBLE); };
+
+    private void showUnlock() {
+        btnUnlock.setVisibility(View.VISIBLE);
+        mainHandler.removeCallbacks(hideUnlockTask);
+        mainHandler.postDelayed(hideUnlockTask, 3000);
+    }
+
+    private void setLocked(boolean on) {
+        if (lockLayer == null) return;
+        exoLocked = on;
+        lockLayer.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) { hideExoHud(); hideZapBar(); showUnlock(); }
+        else mainHandler.removeCallbacks(hideUnlockTask);
+    }
+
+    /* indirme düğmesindeki yazı: yalnızca ekrandaki içerik için */
+    private void hudDl(JSObject ev, String type) {
+        if (btnDl == null || !exoActive || hudDlId.isEmpty() || !hudDlId.equals(ev.optString("id"))) return;
+        if ("dlDone".equals(type)) btnDl.setText("İndirildi");
+        else if ("dlCanceled".equals(type) || "dlError".equals(type)) btnDl.setText("İndir");
+        else if ("dlProgress".equals(type)) { int p = ev.optInt("pct", -1); btnDl.setText("queued".equals(ev.optString("status")) ? "Sırada" : "waiting".equals(ev.optString("status")) ? "Yeniden bağlanıyor" : p >= 0 ? "İndiriliyor %" + p : "İndiriliyor"); }
     }
 
     private void showZapBar() {
@@ -1311,8 +1604,9 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void showExoHud() {
-        if (exoHud == null || exoMini) return;
+        if (exoHud == null || exoMini || exoLocked || exoErrBox.getVisibility() == View.VISIBLE) return;
         hideZapBar();
+        updateLiveBar();
         exoHudVisible = true;
         exoHud.setVisibility(View.VISIBLE);
         if (btnPlayPause != null) {
@@ -1366,6 +1660,213 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void loadLogo(String url) {
+        logoUrl = url == null ? "" : url;
+        hudLogo.setVisibility(View.GONE);
+        zapLogo.setVisibility(View.GONE);
+        zapBadgeLogo.setVisibility(View.VISIBLE);
+        if (!logoUrl.startsWith("http")) return;
+        final String want = logoUrl;
+        logoPool.execute(() -> {
+            if (!want.equals(logoUrl)) return;
+            android.graphics.Bitmap bmp = null;
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(want).openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(6000);
+                c.setRequestProperty("User-Agent", "IPTVSmartersPlayer");
+                try (InputStream in = c.getInputStream()) {
+                    java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[16384];
+                    int n;
+                    while ((n = in.read(b)) != -1 && o.size() < 3000000) o.write(b, 0, n);
+                    byte[] d = o.toByteArray();
+                    android.graphics.BitmapFactory.Options op = new android.graphics.BitmapFactory.Options();
+                    op.inJustDecodeBounds = true;
+                    android.graphics.BitmapFactory.decodeByteArray(d, 0, d.length, op);
+                    op.inSampleSize = 1;
+                    while (op.outWidth / op.inSampleSize > 900) op.inSampleSize *= 2;
+                    op.inJustDecodeBounds = false;
+                    bmp = android.graphics.BitmapFactory.decodeByteArray(d, 0, d.length, op);
+                }
+            } catch (Exception ignored) {
+            } finally { if (c != null) c.disconnect(); }
+            final android.graphics.Bitmap got = bmp;
+            if (got != null) mainHandler.post(() -> {
+                if (!want.equals(logoUrl) || hudLogo == null) return;
+                hudLogo.setImageBitmap(got);
+                hudLogo.setVisibility(View.VISIBLE);
+                zapLogo.setImageBitmap(got);
+                zapLogo.setVisibility(View.VISIBLE);
+                zapBadgeLogo.setVisibility(View.GONE);
+            });
+        });
+    }
+
+    /* ---------- canlı yayın kaydı: ikinci bağlantı açmaz, oynatıcıya gelen veriyi dosyaya da yazar ---------- */
+    private static class Rec {
+        File part, file;
+        FileOutputStream out;
+        String id, title, logo;
+        long bytes = 0, start = System.currentTimeMillis();
+        boolean synced = false, failed = false;
+    }
+    private static final int RING = 6 * 1024 * 1024;
+    private static final long REC_MAX_MS = 4 * 3600000L, REC_MIN_FREE = 400L * 1024 * 1024;
+    private final Object ringLock = new Object();
+    private byte[] ring;
+    private int ringPos = 0, ringLen = 0;
+    private volatile Rec rec;
+    private String recUrl = "";
+
+    /* kayıt, paketin başladığı yerden başlasın (TS paketi 188 bayt, 0x47 ile başlar) */
+    private static int tsStart(byte[] b, int off, int len) {
+        for (int i = off; i + 376 < off + len && i < off + 2000; i++) if (b[i] == 0x47 && b[i + 188] == 0x47 && b[i + 376] == 0x47) return i;
+        return -1;
+    }
+
+    private void recWrite(Rec r, byte[] b, int off, int len) {
+        try {
+            if (!r.synced) {
+                int s = tsStart(b, off, len);
+                if (s < 0) return;
+                len -= s - off; off = s; r.synced = true;
+            }
+            r.out.write(b, off, len);
+            r.bytes += len;
+        } catch (IOException e) { r.failed = true; }
+    }
+
+    private void onStreamBytes(byte[] b, int off, int len) {
+        synchronized (ringLock) {
+            Rec r = rec;
+            if (r != null) { if (!r.failed) recWrite(r, b, off, len); return; }
+            if (ring == null) { try { ring = new byte[RING]; } catch (OutOfMemoryError e) { return; } }
+            int left = len, o = off;
+            while (left > 0) {
+                int n = Math.min(left, RING - ringPos);
+                System.arraycopy(b, o, ring, ringPos, n);
+                ringPos = (ringPos + n) % RING; o += n; left -= n;
+            }
+            ringLen = Math.min(RING, ringLen + len);
+        }
+    }
+
+    private class TeeSource implements androidx.media3.datasource.DataSource {
+        private final androidx.media3.datasource.DataSource in;
+        private boolean tee = false;
+        TeeSource(androidx.media3.datasource.DataSource in) { this.in = in; }
+        @Override public void addTransferListener(androidx.media3.datasource.TransferListener l) { in.addTransferListener(l); }
+        @Override public long open(androidx.media3.datasource.DataSpec spec) throws IOException {
+            long n = in.open(spec);
+            tee = false;
+            if (exoLive && spec.uri != null && String.valueOf(spec.uri.getScheme()).startsWith("http")) {
+                String p = String.valueOf(in.getUri() != null ? in.getUri().getPath() : spec.uri.getPath()).toLowerCase(Locale.ROOT);
+                String ct = "";
+                for (java.util.Map.Entry<String, List<String>> e : in.getResponseHeaders().entrySet())
+                    if ("content-type".equalsIgnoreCase(e.getKey()) && !e.getValue().isEmpty()) ct = String.valueOf(e.getValue().get(0)).toLowerCase(Locale.ROOT);
+                tee = !p.endsWith(".m3u8") && !p.endsWith(".key") && !ct.contains("mpegurl");
+            }
+            return n;
+        }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            int n = in.read(b, off, len);
+            if (tee && n > 0) onStreamBytes(b, off, n);
+            return n;
+        }
+        @Override public Uri getUri() { return in.getUri(); }
+        @Override public java.util.Map<String, List<String>> getResponseHeaders() { return in.getResponseHeaders(); }
+        @Override public void close() throws IOException { in.close(); }
+    }
+
+    private Ic recIcon(boolean on) {
+        return new Ic(P_REC, null, null, u(20), Color.WHITE).halo(1.7f).dot(on ? P_STOPDOT : P_RECDOT);
+    }
+
+    private final Runnable recTick = new Runnable() {
+        @Override public void run() {
+            Rec r = rec;
+            if (r == null) return;
+            updateRecUi();
+            if (r.failed || r.part.getParentFile().getUsableSpace() < REC_MIN_FREE) stopRec("full");
+            else if (System.currentTimeMillis() - r.start > REC_MAX_MS) stopRec("time");
+            else mainHandler.postDelayed(this, 1000);
+        }
+    };
+
+    private void updateRecUi() {
+        if (btnRec == null) return;
+        Rec r = rec;
+        btnRec.setText(r == null ? "Kaydet" : "Durdur  " + fmtMs(System.currentTimeMillis() - r.start));
+        if ((r != null) != Boolean.TRUE.equals(btnRec.getTag())) {
+            btnRec.setTag(r != null);
+            btnRec.setCompoundDrawablesWithIntrinsicBounds(recIcon(r != null), null, null, null);
+        }
+    }
+
+    void startRec() {
+        if (rec != null || !exoLive) return;
+        File dir = getOfflineDir();
+        if (dir.getUsableSpace() < REC_MIN_FREE) { say("Kayıt için yer yok. İndirilenlerden bir şeyler sil."); return; }
+        try {
+            File[] old = dir.listFiles();
+            if (old != null) for (File f : old) if (f.getName().startsWith("rec_") && f.getName().endsWith(".part")) f.delete();
+            Rec r = new Rec();
+            r.id = "rec_" + r.start;
+            r.part = new File(dir, r.id + ".ts.part");
+            r.file = new File(dir, r.id + ".ts");
+            r.out = new FileOutputStream(r.part);
+            r.title = String.valueOf(hudTitle.getText());
+            r.logo = logoUrl;
+            recUrl = exoCurrentUrl;
+            new Thread(() -> {
+                synchronized (ringLock) {
+                    if (ring != null && ringLen > 0) {
+                        byte[] a = new byte[0];
+                        int s = (ringPos - ringLen + RING) % RING;
+                        if (ringLen > 400) {
+                            /* halkanın başı bölünmüş olabilir: eşitlemeyi kısa bir kopyada yap */
+                            int k = Math.min(ringLen, 4096);
+                            a = new byte[k];
+                            for (int i = 0; i < k; i++) a[i] = ring[(s + i) % RING];
+                            recWrite(r, a, 0, k);
+                            if (r.synced) {
+                                int p = (s + k) % RING, left = ringLen - k;
+                                while (left > 0) { int n = Math.min(left, RING - p); recWrite(r, ring, p, n); p = (p + n) % RING; left -= n; }
+                            }
+                        }
+                    }
+                    ringPos = 0; ringLen = 0;
+                    rec = r;
+                }
+                mainHandler.post(() -> { updateRecUi(); mainHandler.removeCallbacks(recTick); mainHandler.postDelayed(recTick, 1000); });
+            }).start();
+            say("Kayıt başladı");
+        } catch (Exception e) { say("Kayıt başlatılamadı"); }
+    }
+
+    void stopRec(String why) {
+        Rec r;
+        synchronized (ringLock) { r = rec; rec = null; }
+        if (r == null) return;
+        mainHandler.removeCallbacks(recTick);
+        updateRecUi();
+        try { r.out.close(); } catch (Exception ignored) {}
+        if (r.bytes < 300000L || !r.part.renameTo(r.file)) { r.part.delete(); say("Kayıt alınamadı"); return; }
+        say("full".equals(why) ? "Yer bitti, kayıt durdu. İndirilenlerde." : "Kayıt İndirilenlere eklendi");
+        JSObject ev = new JSObject();
+        ev.put("id", r.id);
+        ev.put("path", "file://" + r.file.getAbsolutePath());
+        ev.put("sizeBytes", r.file.length());
+        ev.put("title", r.title);
+        ev.put("logo", r.logo);
+        ev.put("start", r.start);
+        emitExoEvent("recDone", ev);
+    }
+
+    private void say(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
+
     private void openTracksDialog() {
         if (exoPlayer == null) return;
         Tracks tracks = exoPlayer.getCurrentTracks();
@@ -1376,7 +1877,7 @@ public class MainActivity extends BridgeActivity {
             int type = g.getType();
             if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue;
             TrackGroup tg = g.getMediaTrackGroup();
-            String prefix = type == C.TRACK_TYPE_AUDIO ? "🔊 Ses: " : "💬 Altyazı: ";
+            String prefix = type == C.TRACK_TYPE_AUDIO ? "Ses: " : "Altyazı: ";
             for (int i = 0; i < g.length; i++) {
                 if (!g.isTrackSupported(i)) continue;
                 androidx.media3.common.Format f = tg.getFormat(i);
@@ -1394,15 +1895,20 @@ public class MainActivity extends BridgeActivity {
                 });
             }
         }
-        labels.add("💬 Altyazıyı Kapat");
+        labels.add("   Altyazıyı kapat");
         actions.add(() -> exoPlayer.setTrackSelectionParameters(
             exoPlayer.getTrackSelectionParameters().buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
         ));
 
+        if (exoLive && !exoAltUrl.isEmpty()) {
+            labels.add("   Yayın biçimini değiştir (" + ("HLS".equals(exoFmtLabel) ? "TS" : "HLS") + ")");
+            actions.add(() -> switchToAltFormat(true));
+        }
+
         new AlertDialog.Builder(this)
-            .setTitle("Ses ve Altyazı")
+            .setTitle("Ses ve altyazı")
             .setItems(labels.toArray(new String[0]), (d, which) -> {
                 actions.get(which).run();
                 if (playerFullscreen) applyImmersive(this, true);
@@ -1420,6 +1926,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void emitExoEvent(String type, JSObject payload) {
+        if (type.startsWith("dl")) hudDl(payload, type);
         if (pluginInstance != null) {
             payload.put("type", type);
             pluginInstance.emitEvent(payload);
@@ -1830,7 +2337,7 @@ public class MainActivity extends BridgeActivity {
         return "mp4";
     }
 
-    void startOfflineDownload(String id, String dlUrl, String ext) {
+    void startOfflineDownload(String id, String dlUrl, String ext, String name) {
         String safeId = safeDlId(id);
         String safeExt = safeDlExt(ext);
         File dir = getOfflineDir();
@@ -1843,89 +2350,17 @@ public class MainActivity extends BridgeActivity {
             mainHandler.post(() -> emitExoEvent("dlDone", ok));
             return;
         }
+        if (DL_CANCELS.containsKey(id)) return;
         AtomicBoolean cancelFlag = new AtomicBoolean(false);
         DL_CANCELS.put(id, cancelFlag);
-
-        JSObject q = new JSObject();
-        q.put("id", id);
-        q.put("status", "queued");
-        q.put("pct", 0);
-        q.put("mb", 0);
-        q.put("totalMb", 0);
-        mainHandler.post(() -> emitExoEvent("dlProgress", q));
-
+        mainHandler.post(() -> emitDl(id, "queued", 0, 0, 0));
+        DlService.update(this, name, -1);
         DL_QUEUE.execute(() -> {
-            if (cancelFlag.get()) {
-                DL_CANCELS.remove(id);
-                JSObject c = new JSObject(); c.put("id", id);
-                mainHandler.post(() -> emitExoEvent("dlCanceled", c));
-                return;
-            }
-            HttpURLConnection conn = null;
-            InputStream in = null;
-            FileOutputStream fos = null;
             File partFile = new File(dir, safeId + "." + safeExt + ".part");
             try {
-                URL current = new URL(dlUrl);
-                int redirects = 0;
-                while (true) {
-                    if (cancelFlag.get()) throw new IOException("CANCELED");
-                    conn = (HttpURLConnection) current.openConnection();
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(30000);
-                    conn.setRequestProperty("User-Agent", "IPTVSmartersPlayer");
-                    int code = conn.getResponseCode();
-                    if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && redirects < 8) {
-                        String loc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (loc == null || loc.isEmpty()) break;
-                        current = new URL(current, loc);
-                        redirects++;
-                        continue;
-                    }
-                    break;
-                }
-                int status = conn.getResponseCode();
-                if (status < 200 || status >= 300) {
-                    throw new IOException("HTTP " + status);
-                }
-                long total = conn.getContentLengthLong();
-                if (partFile.exists()) partFile.delete();
-                in = conn.getInputStream();
-                fos = new FileOutputStream(partFile);
-                byte[] buf = new byte[65536];
-                long done = 0;
-                long lastEmit = 0;
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    if (cancelFlag.get()) throw new IOException("CANCELED");
-                    fos.write(buf, 0, n);
-                    done += n;
-                    long now = System.currentTimeMillis();
-                    if (now - lastEmit >= 450) {
-                        lastEmit = now;
-                        JSObject p = new JSObject();
-                        p.put("id", id);
-                        p.put("status", "downloading");
-                        p.put("pct", total > 0 ? (int) Math.min(99, (done * 100L) / total) : -1);
-                        p.put("mb", Math.round(done / 10485.76) / 100.0);
-                        p.put("totalMb", total > 0 ? Math.round(total / 10485.76) / 100.0 : 0);
-                        mainHandler.post(() -> emitExoEvent("dlProgress", p));
-                    }
-                }
-                fos.flush();
-                fos.close();
-                fos = null;
-                in.close();
-                in = null;
-                conn.disconnect();
-                conn = null;
-
+                fetchWithResume(id, dlUrl, name, partFile, cancelFlag);
                 if (finalFile.exists()) finalFile.delete();
-                if (!partFile.renameTo(finalFile)) {
-                    throw new IOException("Dosya kaydedilemedi");
-                }
+                if (!partFile.renameTo(finalFile)) throw new DlStop("Dosya kaydedilemedi");
                 DL_CANCELS.remove(id);
                 JSObject ok = new JSObject();
                 ok.put("id", id);
@@ -1933,23 +2368,204 @@ public class MainActivity extends BridgeActivity {
                 ok.put("sizeBytes", finalFile.length());
                 mainHandler.post(() -> emitExoEvent("dlDone", ok));
             } catch (Exception e) {
-                if (partFile.exists()) partFile.delete();
                 DL_CANCELS.remove(id);
-                if (cancelFlag.get() || "CANCELED".equals(e.getMessage())) {
+                if (cancelFlag.get()) {
+                    if (partFile.exists()) partFile.delete();
                     JSObject c = new JSObject(); c.put("id", id);
                     mainHandler.post(() -> emitExoEvent("dlCanceled", c));
                 } else {
+                    /* inen kısım durur, sonra kaldığı yerden sürdürülür */
                     JSObject err = new JSObject();
                     err.put("id", id);
-                    err.put("message", e.getMessage() != null ? e.getMessage() : "İndirme hatası");
+                    err.put("mb", partFile.exists() ? mb(partFile.length()) : 0);
+                    err.put("message", e instanceof DlStop ? e.getMessage() : "İnternet bağlantısı kurulamadı");
                     mainHandler.post(() -> emitExoEvent("dlError", err));
+                }
+            } finally {
+                if (DL_CANCELS.isEmpty()) DlService.stop(this);
+            }
+        });
+    }
+
+    /* kullanıcıya olduğu gibi gösterilecek, yeniden denemenin işe yaramadığı durumlar */
+    private static class DlStop extends IOException { DlStop(String m) { super(m); } }
+
+    private static double mb(long b) { return Math.round(b / 10485.76) / 100.0; }
+
+    private void emitDl(String id, String status, int pct, long done, long total) {
+        JSObject p = new JSObject();
+        p.put("id", id);
+        p.put("status", status);
+        p.put("pct", pct);
+        p.put("mb", mb(done));
+        p.put("totalMb", total > 0 ? mb(total) : 0);
+        emitExoEvent("dlProgress", p);
+    }
+
+    static long[] DL_WAIT = { 2000L, 4000L, 8000L, 15000L, 30000L, 30000L, 60000L, 60000L, 60000L, 60000L };
+
+    /* bağlantı koparsa bekler ve dosyanın kalan kısmını ister; inen kısım silinmez */
+    void fetchWithResume(String id, String dlUrl, String name, File part, AtomicBoolean cancel) throws IOException {
+        int fails = 0, restarts = 0;
+        long total = -1, lastEmit = 0;
+        while (true) {
+            if (cancel.get()) throw new IOException("CANCELED");
+            long done = part.exists() ? part.length() : 0, from = done;
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            FileOutputStream fos = null;
+            try {
+                URL current = new URL(dlUrl);
+                int code;
+                for (int hop = 0; ; hop++) {
+                    conn = (HttpURLConnection) current.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestProperty("User-Agent", "IPTVSmartersPlayer");
+                    conn.setRequestProperty("Accept-Encoding", "identity");
+                    if (done > 0) conn.setRequestProperty("Range", "bytes=" + done + "-");
+                    code = conn.getResponseCode();
+                    String loc = conn.getHeaderField("Location");
+                    if (code < 300 || code > 308 || code == 304 || loc == null || loc.isEmpty() || hop >= 8) break;
+                    conn.disconnect();
+                    current = new URL(current, loc);
+                }
+                if (code == 416) {
+                    /* dosya zaten bütünse sunucu "aralık yok" der */
+                    String cr = conn.getHeaderField("Content-Range");
+                    long all = cr != null && cr.contains("/") ? num(cr.substring(cr.lastIndexOf('/') + 1)) : -1;
+                    if (all > 0 && all == done) return;
+                    part.delete();
+                    if (++restarts > 2) throw new DlStop("Sunucu dosyayı vermedi");
+                    continue;
+                }
+                if (code == 404 || code == 410) throw new DlStop("Dosya sunucuda bulunamadı");
+                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+                boolean append = code == 206 && done > 0;
+                if (!append && done > 0) {
+                    /* sunucu kaldığı yerden vermiyor: baştan başlamak gerekiyor */
+                    if (++restarts > 2) throw new DlStop("Sunucu indirmeyi yarıda kesiyor ve kaldığı yerden sürdürmeye izin vermiyor");
+                    done = from = 0;
+                }
+                long len = conn.getContentLengthLong();
+                total = len > 0 ? done + len : -1;
+                if (len > 0 && part.getParentFile().getUsableSpace() < len + 50L * 1024 * 1024)
+                    throw new DlStop("Yer yetmiyor. " + (len / 1048576L) + " MB daha gerekiyor");
+                in = conn.getInputStream();
+                fos = new FileOutputStream(part, append);
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (cancel.get()) throw new IOException("CANCELED");
+                    try { fos.write(buf, 0, n); }
+                    catch (IOException w) { throw new DlStop("Dosya yazılamadı, yer dolmuş olabilir"); }
+                    done += n;
+                    if (fails > 0 && done - from > 1048576L) fails = 0;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmit >= 450) {
+                        lastEmit = now;
+                        final int pct = total > 0 ? (int) Math.min(99, done * 100L / total) : -1;
+                        final long d = done, tt = total;
+                        mainHandler.post(() -> emitDl(id, "downloading", pct, d, tt));
+                        DlService.update(this, name, pct);
+                    }
+                }
+                fos.flush();
+                if (total > 0 && done < total) throw new IOException("Bağlantı erken kapandı");
+                if (done < 100000L) throw new DlStop("Sunucu dosya yerine boş yanıt verdi");
+                return;
+            } catch (DlStop e) {
+                throw e;
+            } catch (IOException e) {
+                if (cancel.get()) throw e;
+                if (fails >= DL_WAIT.length) {
+                    String m = String.valueOf(e.getMessage());
+                    throw m.startsWith("HTTP ") ? new DlStop("Sunucu izin vermedi (" + m + "). Aynı anda başka bir yayın açık olabilir") : e;
+                }
+                long until = System.currentTimeMillis() + DL_WAIT[fails++];
+                final long d = part.exists() ? part.length() : 0, tt = total;
+                mainHandler.post(() -> emitDl(id, "waiting", tt > 0 ? (int) Math.min(99, d * 100L / tt) : -1, d, tt));
+                while (System.currentTimeMillis() < until && !cancel.get()) {
+                    try { Thread.sleep(200); } catch (InterruptedException ignored) {}
                 }
             } finally {
                 if (fos != null) { try { fos.close(); } catch (IOException ignored) {} }
                 if (in != null) { try { in.close(); } catch (IOException ignored) {} }
                 if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
             }
-        });
+        }
+    }
+
+    private static long num(String s) { try { return Long.parseLong(s.trim()); } catch (Exception e) { return -1; } }
+
+    /* uygulama arkadayken ve ekran kapalıyken de indirme sürsün */
+    public static class DlService extends android.app.Service {
+        private static volatile boolean on = false;
+        private static volatile String title = "";
+        private static volatile int pct = -1, shown = -2;
+        private static final String CH = "indirme";
+        private android.os.PowerManager.WakeLock cpu;
+        private android.net.wifi.WifiManager.WifiLock wifi;
+
+        static void update(android.content.Context c, String name, int p) {
+            title = name == null || name.isEmpty() ? "Video" : name;
+            pct = p;
+            android.content.Context app = c.getApplicationContext();
+            try {
+                if (!on) {
+                    on = true; shown = p;
+                    Intent i = new Intent(app, DlService.class);
+                    if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(i); else app.startService(i);
+                } else if (shown != p) {
+                    shown = p;
+                    ((android.app.NotificationManager) app.getSystemService(NOTIFICATION_SERVICE)).notify(7, note(app));
+                }
+            } catch (Exception e) { on = false; }
+        }
+
+        static void stop(android.content.Context c) {
+            on = false;
+            try { c.getApplicationContext().stopService(new Intent(c.getApplicationContext(), DlService.class)); } catch (Exception ignored) {}
+        }
+
+        private static android.app.Notification note(android.content.Context c) {
+            android.app.Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new android.app.Notification.Builder(c, CH) : new android.app.Notification.Builder(c);
+            Intent open = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            return b.setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(title)
+                .setContentText(pct >= 0 ? "İndiriliyor, %" + pct : "İndiriliyor")
+                .setProgress(100, Math.max(0, pct), pct < 0)
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .setContentIntent(android.app.PendingIntent.getActivity(c, 0, open, Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0))
+                .build();
+        }
+
+        @Override public void onCreate() {
+            super.onCreate();
+            if (Build.VERSION.SDK_INT >= 26)
+                ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(
+                    new android.app.NotificationChannel(CH, "İndirmeler", android.app.NotificationManager.IMPORTANCE_LOW));
+            try {
+                if (Build.VERSION.SDK_INT >= 29) startForeground(7, note(this), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                else startForeground(7, note(this));
+            } catch (Exception e) { stopSelf(); return; }
+            try {
+                cpu = ((android.os.PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ogplayer:indirme");
+                cpu.acquire(6 * 3600000L);
+                wifi = ((android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ogplayer:indirme");
+                wifi.acquire();
+            } catch (Exception ignored) {}
+        }
+
+        @Override public int onStartCommand(Intent i, int flags, int id) { return START_NOT_STICKY; }
+        @Override public android.os.IBinder onBind(Intent i) { return null; }
+        @Override public void onDestroy() {
+            on = false;
+            try { if (cpu != null && cpu.isHeld()) cpu.release(); } catch (Exception ignored) {}
+            try { if (wifi != null && wifi.isHeld()) wifi.release(); } catch (Exception ignored) {}
+            super.onDestroy();
+        }
     }
 
     void cancelOfflineDownload(String id) {
@@ -1978,6 +2594,9 @@ public class MainActivity extends BridgeActivity {
             freeMb = (sf.getAvailableBlocksLong() * sf.getBlockSizeLong()) / (1024L * 1024L);
         } catch (Exception ignored) {}
         ret.put("freeMb", freeMb);
+        JSObject run = new JSObject();
+        for (String k : DL_CANCELS.keySet()) run.put(k, 1);
+        ret.put("running", run);
         JSObject files = new JSObject();
         File[] list = dir.listFiles();
         if (list != null) {
@@ -2037,7 +2656,7 @@ public class MainActivity extends BridgeActivity {
             String ext = call.getString("ext", "mp4");
             MainActivity act = instance;
             if (act != null && !id.isEmpty() && !url.isEmpty()) {
-                act.startOfflineDownload(id, url, ext);
+                act.startOfflineDownload(id, url, ext, call.getString("name", ""));
             }
             call.resolve();
         }
@@ -2105,6 +2724,11 @@ public class MainActivity extends BridgeActivity {
             MainActivity act = instance;
             if (act != null && !url.isEmpty()) {
                 final String finalSub = sub;
+                nextDlId = call.getString("dlId", "");
+                nextLogo = call.getString("logo", "");
+                nextTitle = call.getString("shown", "");
+                nextHasNext = Boolean.TRUE.equals(call.getBoolean("hasNext", false));
+                nextDlState = call.getString("dlState", "");
                 act.runOnUiThread(() -> act.startExoPlay(url, altUrl, title, finalSub, chNo, epgCur, epgNext, epgPct, isLive, isFav, aspect, buf, mini, left, top, width, height, vw, vh, resumeMs));
             }
             call.resolve();

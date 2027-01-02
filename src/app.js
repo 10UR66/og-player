@@ -61,7 +61,7 @@ const S = Object.assign({ theme: 'dark', engine: 'auto', xfmt: 'm3u8', aspect: '
 const DEFAULT_SKIN = 'v28', FORCE_SKIN = 'v28';
 S.skin = FORCE_SKIN;
 if (!S._v12) { S.aspect = 'fill'; S.buf = 'high'; S._v12 = 1; LS.set('st', S); }
-const ASPECT_BTN = { fill: 'Tam', cover: 'Doldur', contain: '16:9' };
+const ASPECT_BTN = { fill: 'Tam ekran', cover: 'Doldur', contain: 'Orijinal oran' };
 const ASPECT_TR = { fill: 'Tam ekran (ekranı kapla)', cover: 'Doldur (yakınlaştır)', contain: '16:9 (orijinal oran)' };
 let nativeProxy = '';
 let hasExo = false;
@@ -70,6 +70,26 @@ let hasOffline = false;
 let dlFreeMb = 0;
 let dlMeta = LS.get('dl', {});
 const dlActive = {};
+/* kanal adı: ülke eki atılır, 4K ve HD ayrı yazılır */
+function chName(n) {
+  let s = String(n || '').replace(/^\s*(?:\[?[A-Z]{2,3}\]?|4K)\s*[:|]\s*/, '').replace(/\s*\((?:tv\+?|yedek|backup|\d)\)\s*$/i, ''), q = '', m;
+  const R = /[\s([|-]*\b(4k|uhd|8k|full\s?hd|fhd|hd|sd|raw|hevc|h265|50\s?fps|1080p|2160p|720p)\b\+?\s*[)\]]?\s*$/i;
+  while ((m = R.exec(s)) && m.index > 0) { const t = m[1].toUpperCase().replace(/\s/g, ''); q = /4K|UHD|2160P/.test(t) ? '4K' : q || (/FULLHD|FHD|1080P/.test(t) ? 'FHD' : /^(HD|720P)$/.test(t) ? 'HD' : t === 'SD' ? 'SD' : ''); s = s.slice(0, m.index); }
+  return [s.trim() || String(n || ''), q];
+}
+/* "Dizi - S01E02 - 2. Bölüm" */
+function epParts(n) { const m = /^(.*?)[\s\-–:.|]*\bS\s?(\d{1,2})\s*\.?\s*E\s?(\d{1,3})\b[\s\-–:.]*(.*)$/i.exec(String(n || '')); return m ? { show: m[1].trim(), s: +m[2], e: +m[3], name: /^\d*\.?\s*b[öo]l[üu]m(\s*\d+)?$/i.test(m[4].trim()) ? '' : m[4].trim() } : null; }
+function shownOf(it) {
+  if (it.kind === 'live') return [chName(it.n)[0], it.g || ''];
+  const p = epParts(it.n), sh = it.sk && data.series.find(s => s.k === it.sk), g = /^(Devam et|Çevrimdışı)$/.test(it.g || '') ? '' : it.g || '';
+  if (p || (it.s && it.e)) { const q = p || { s: it.s, e: it.e, name: '' }; return [(sh && sh.n) || q.show || it.n, `${q.s}. sezon, ${q.e}. bölüm${q.name && q.name !== (sh && sh.n) ? ', ' + q.name : ''}`]; }
+  return [String(it.n || '').replace(/^\s*[A-Z]{2,3}\s*[:|]\s*/, ''), g];
+}
+/* kuyruktaki sonraki gerçekten aynı dizinin bölümü mü */
+function hasNextEp() {
+  const a = P.item, b = P.queue[P.qi + 1]; if (!a || !b || a.kind !== 'series' || b.kind !== 'series') return false;
+  if (a.sk && b.sk) return a.sk === b.sk; const x = epParts(a.n), y = epParts(b.n); return !!(x && y && x.show.toLowerCase() === y.show.toLowerCase());
+}
 const dlId = k => String(k || '').replace(/[^a-zA-Z0-9_-]/g, '_');
 const isDl = k => !!(dlMeta[k] && dlMeta[k].path);
 const useExo = () => hasExo && (S.engine === 'auto' || S.engine === 'exo');
@@ -78,8 +98,8 @@ let activePid = LS.get('act', 'all');
 let favs = new Set(LS.get('fv', []));
 let prog = LS.get('pg', {});
 let zone = 'ui', li = 0, kbd = false, sideItem = null;
-const isWide = () => innerWidth >= 860 && innerHeight > 640;
-const APP_VER = '3.6.2';
+const isWide = () => innerWidth >= 860 && innerHeight > innerWidth;
+const APP_VER = '3.8.1';
 const NATIVE_VER = window.OG_NATIVE || window.OG_BUILT || APP_VER;
 
 const store = {};        // pid -> {items, shows}
@@ -598,7 +618,7 @@ function goFull() {
   }
   const p = $('#player'); p.classList.remove('mini'); p.style.cssText = ''; document.body.style.overflow = 'hidden';
   try { history.pushState({ p: 1 }, ''); } catch { }
-  V.style.objectFit = S.aspect; $('#paspect').textContent = ASPECT_BTN[S.aspect] || 'Tam';
+  V.style.objectFit = S.aspect; $('#paspect b').textContent = ASPECT_BTN[S.aspect] || 'Tam';
   if (S.fsOpen && (hasNativeFs() || matchMedia('(pointer:coarse)').matches)) enterFs();
   acquireWake(); showUi();
 }
@@ -947,6 +967,8 @@ const altUrlOf = it => (it && it.xl) ? fixHost(it, it.u + '.' + (S.xfmt === 'ts'
 const extOf = u => { const m = /\.(m3u8|ts|mp4|mkv|avi|mov|webm|m4v|flv)(?:\?|#|$)/i.exec(u.split('?')[0] + (u.includes('?') ? '?' : '')); return m ? m[1].toLowerCase() : ''; };
 const hasNativeFs = () => !!(window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.OGNative);
 function openPlayer(item, queue, qi) {
+  /* Devam et listesinden açılan bölüm kendi dizisinin sırasıyla açılsın */
+  if (item && item.g === 'Devam et' && window.pcResume && prog[item.k]) return window.pcResume(item.k);
   P.mini = false; P.returnMini = false; $('#player').classList.remove('mini'); $('#player').style.cssText = '';
   P.queue = queue && queue.length ? queue : [item]; P.qi = Math.max(0, qi);
   if (useExo()) {
@@ -958,7 +980,7 @@ function openPlayer(item, queue, qi) {
   if ($('#player').hidden) { try { history.pushState({ p: 1 }, ''); } catch { } }
   $('#player').hidden = false; document.body.style.overflow = 'hidden';
   if (S.fsOpen && (hasNativeFs() || matchMedia('(pointer:coarse)').matches)) enterFs();
-  V.style.objectFit = S.aspect; $('#paspect').textContent = ASPECT_BTN[S.aspect] || 'Tam';
+  V.style.objectFit = S.aspect; $('#paspect b').textContent = ASPECT_BTN[S.aspect] || 'Tam';
   acquireWake(); showUi(); loadItem(item);
 }
 function enterFs() {
@@ -978,16 +1000,16 @@ function loadItem(item) {
   else { clearTimeout(P.wd); clearTimeout(P.retryT); clearTimeout(P.healT); }
   saveProgress(true);
   P.item = item; P.live = item.kind === 'live'; P.playing = false; P.started = false; P.netRetry = 0; P.mediaRetry = 0; P.mpRetry = 0; P.healed = false;
-  $('#ptitle').textContent = item.n; hideErr(); buf(true);
-  $('#pseekrow').hidden = P.live; $('#plive').hidden = !P.live; $('#pm10').style.visibility = $('#pp10').style.visibility = P.live ? 'hidden' : '';
-  const multi = P.queue.length > 1; $('#pprev').style.visibility = $('#pnext').style.visibility = multi ? '' : 'hidden';
+  $('#ptitle').textContent = shownOf(item)[0]; hideErr(); buf(true);
+  $('#pseekrow').hidden = P.live; $('#plive').hidden = !P.live; $('#pm10').hidden = $('#pp10').hidden = P.live;
+  const multi = P.queue.length > 1 && P.live; $('#pprev').hidden = $('#pnext').hidden = !multi; $('#plist').hidden = !P.live || P.queue.length < 2; pUi();
   updSub(); setMediaSession(); recUi();
   const url = urlOf(item);
   if (keepExo) {
     P.exoActive = true; P.engine = 'exo';
     if (!P.mini) document.body.classList.add('exofs');
     const nn = item.kind === 'live' ? nowNext(item) : null;
-    const sub = nn ? `${hm(nn.cur[0])}–${hm(nn.cur[1])}  ${nn.cur[2]}` + (nn.next ? `  ›  ${nn.next[2]}` : '') : (item.g || '');
+    const sub = nn ? `${hm(nn.cur[0])}–${hm(nn.cur[1])}  ${nn.cur[2]}` + (nn.next ? `  ›  ${nn.next[2]}` : '') : shownOf(item)[1];
     const epgCur = nn ? `${hm(nn.cur[0])} – ${hm(nn.cur[1])}  ${nn.cur[2]}` : '';
     const epgNext = (nn && nn.next) ? `${hm(nn.next[0])} ${nn.next[2]}` : '';
     const epgPct = nn ? Math.min(100, Math.max(1, Math.round((Date.now() - nn.cur[0]) / Math.max(1, nn.cur[1] - nn.cur[0]) * 100))) : 0;
@@ -997,6 +1019,8 @@ function loadItem(item) {
     const b = P.mini ? slotBounds() : { left: 0, top: 0, width: 0, height: 0, vw: innerWidth, vh: innerHeight };
     Capacitor.Plugins.OGNative.exoPlay({
       url, altUrl: altUrlOf(item), title: item.n || '', sub, subtitle: sub, chNo, epgCur, epgNext, epgPct,
+      dlId: dlId(item.k), dlState: isDl(item.k) ? 'done' : dlActive[item.k] ? 'act' : '',
+      shown: shownOf(item)[0], logo: P.live && window.ogLogo ? window.ogLogo(item) : '', hasNext: hasNextEp(),
       isLive: P.live, live: P.live, isFav: favs.has(item.k), mini: P.mini, full: !P.mini,
       aspect: S.aspect, buf: S.buf, resumeSec,
       left: b.left, top: b.top, width: b.width, height: b.height, vw: b.vw, vh: b.vh
@@ -1139,15 +1163,29 @@ function resume() {
 function buf(on) { $('#pbuf').hidden = !on; }
 function showErr(m) { const e = $('#perr'); e.hidden = false; e.innerHTML = `<div style="font-weight:700;margin-bottom:6px">Oynatılamadı</div><div style="opacity:.85;margin-bottom:14px">${esc(m)}</div><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn" data-pe="retry">Tekrar dene</button><button class="btn sec" data-pe="eng">Motoru değiştir</button></div>`; showUi(); }
 function hideErr() { $('#perr').hidden = true; }
+/* oynatıcıdaki favori, indirme ve canlı program çubuğu */
+function pUi() {
+  const it = P.item; if (!it) return;
+  $('#pfav').classList.toggle('on', favs.has(it.k)); $('#pnexte').hidden = !hasNextEp();
+  const lg = P.live && window.ogLogo ? window.ogLogo(it) : '', li_ = $('#plogo'); if (li_.dataset.u !== lg) { li_.dataset.u = lg; li_.hidden = true; if (lg) li_.src = lg; else li_.removeAttribute('src'); } else li_.hidden = !lg || !li_.naturalWidth;
+  const b = $('#pdl'), a = dlActive[it.k]; b.hidden = P.live || !hasOffline || it.g === 'Çevrimdışı' || /^file:/.test(it.u || '');
+  $('b', b).textContent = isDl(it.k) ? 'İndirildi' : a ? (a.status === 'queued' ? 'Sırada' : 'İndiriliyor' + (a.pct >= 0 ? ' %' + a.pct : '')) : 'İndir';
+}
+function updLive() {
+  const r = $('#plrow'), nn = P.item && P.live ? nowNext(P.item) : null, c = nn && nn.cur; r.hidden = !c; if (!c) return;
+  const s = r.querySelectorAll('span'); s[0].textContent = hm(c[0]); s[1].textContent = hm(c[1]); r.querySelector('u').style.setProperty('--p', Math.max(0, Math.min(100, (Date.now() - c[0]) / (c[1] - c[0]) * 100)) + '%');
+}
+setInterval(() => { if (P.item && P.live && !P.exoActive && !P.mini) updLive(); }, 20000);
 function updSub() {
+  updLive();
   const it = P.item, nn = it.kind === 'live' ? nowNext(it) : null;
-  $('#psub').textContent = nn ? `${hm(nn.cur[0])}–${hm(nn.cur[1])}  ${nn.cur[2]}` + (nn.next ? `  ›  ${nn.next[2]}` : '') : (it.g || '');
+  $('#psub').textContent = nn ? nn.cur[2] + (nn.next ? `, sonra ${hm(nn.next[0])} ${nn.next[2]}` : '') : shownOf(it)[1];
 }
 function saveProgress(force) {
   const it = P.item; if (!it || P.live || !isFinite(V.duration) || V.duration < 30) return;
   const now = Date.now(); if (!force && now - P.lastSave < 5000) return; P.lastSave = now;
   if (V.currentTime < 5 && !prog[it.k]) return;
-  prog[it.k] = { t: V.currentTime, d: V.duration, ts: now, n: it.n, u: it.u, l: it.l || '', kind: it.kind, pid: it.pid };
+  prog[it.k] = { t: V.currentTime, d: V.duration, ts: now, n: it.n, u: it.u, l: it.l || '', kind: it.kind, pid: it.pid, sk: it.sk || (prog[it.k] || {}).sk };
   const ks = Object.keys(prog); if (ks.length > 600) ks.sort((a, b) => prog[a].ts - prog[b].ts).slice(0, ks.length - 500).forEach(k => delete prog[k]);
   LS.set('pg', prog);
 }
@@ -1156,6 +1194,8 @@ function step(d) {
   P.qi = (P.qi + d + P.queue.length) % P.queue.length; loadItem(P.queue[P.qi]);
   const x = P.item, i = view.indexOf(x); if (i >= 0 && tab === 'live') li = i; if (!$('#side').hidden) updateSide(x);
 }
+/* oynatıcıdaki Kanal listesi: kanallar sayfasını açar, izlenen kanalı seçer */
+function showInList(it) { if (tab !== 'live') setTab('live'); let i = it ? view.indexOf(it) : -1; if (i < 0 && it) { cat = '*'; buildView(); i = view.indexOf(it); } if (i >= 0) { zone = 'list'; setLi(i); paint(true); } }
 function closePlayer() { if (history.state && history.state.p) history.back(); else doClose(); }
 function saveExoProgress(pos, dur) {
   const it = P.item; if (!it || P.live || !isFinite(dur) || dur < 30) return;
@@ -1214,7 +1254,7 @@ V.addEventListener('pause', () => { setPlayIcon(); showUi(); });
 V.addEventListener('play', setPlayIcon);
 V.addEventListener('volumechange', () => { setVolIcon(); $('#pvol').value = V.muted ? 0 : V.volume; });
 V.addEventListener('error', () => { if (P.engine === 'native' || !P.hls && !P.mp) failover(); });
-V.addEventListener('ended', () => { saveProgress(true); if (window.pcNext && window.pcNext()) return; if (P.item && P.item.kind === 'series' && P.qi < P.queue.length - 1) { toast('Sonraki bölüm başlıyor…'); setTimeout(() => step(1), 1200); } });
+V.addEventListener('ended', () => { saveProgress(true); if (window.pcNext && window.pcNext()) return; if (hasNextEp()) { toast('Sonraki bölüm başlıyor…'); setTimeout(() => step(1), 1200); } });
 V.addEventListener('timeupdate', () => {
   if (!isFinite(V.duration) || P.live) { $('#ptime').textContent = ''; return; }
   $('#ptime').textContent = fmt(V.currentTime); $('#pdur').textContent = fmt(V.duration);
@@ -1230,14 +1270,16 @@ $('#pm10').onclick = () => seekBy(-10); $('#pp10').onclick = () => seekBy(10);
 $('#pback').onclick = closePlayer;
 $('#pfs').onclick = () => { if (hasNativeFs()) { P.fs ? exitFs() : enterFs(); return; } document.fullscreenElement ? exitFs() : enterFs(); };
 $('#ppip').onclick = async () => { try { document.pictureInPictureElement ? await document.exitPictureInPicture() : await V.requestPictureInPicture(); } catch { toast('Küçük pencere bu cihazda desteklenmiyor'); } };
-$('#paspect').onclick = () => { const o = ['fill', 'cover', 'contain']; S.aspect = o[(o.indexOf(S.aspect) + 1) % 3]; V.style.objectFit = S.aspect; $('#paspect').textContent = ASPECT_BTN[S.aspect]; saveSt(); toast(ASPECT_TR[S.aspect], 1400); };
+$('#paspect').onclick = () => { const o = ['fill', 'cover', 'contain']; S.aspect = o[(o.indexOf(S.aspect) + 1) % 3]; V.style.objectFit = S.aspect; $('#paspect b').textContent = ASPECT_BTN[S.aspect]; saveSt(); toast(ASPECT_TR[S.aspect], 1400); };
 $('#prec').onclick = () => { if (REC) { window.ogRec.stop(REC.id); return; } openPMenu('rec'); };
+$('#pnexte').onclick = () => step(1); $('#plogo').onload = () => { $('#plogo').hidden = !P.live; }; $('#plogo').onerror = () => { $('#plogo').hidden = true; };
+$('#pfav').onclick = () => { quickFav(P.item); pUi(); }; $('#pdl').onclick = () => { const it = P.item; if (!isDl(it.k) && !dlActive[it.k]) startDownload(it); pUi(); }; $('#ptrk').onclick = () => openPMenu(); $('#plist').onclick = () => { const z = $('#pczb'); z ? z.click() : (closePlayer(), setTimeout(() => setTab('live'), 60)); };
 $('#psleep').onclick = () => openPMenu('sleep'); $('#pgear').onclick = () => openPMenu();
 let lastTap = 0;
 $('#player').addEventListener('click', e => {
   if (P.mini) { if (!e.target.closest('#perr')) goFull(); return; }
   if (e.target.closest('#pmenu,#perr')) return;
-  if (e.target.closest('.pb,#pseek,#pvol')) { if (!$('#player').hidden && !P.mini) showUi(); return; }
+  if (e.target.closest('.pb,.pp,#pseek,#pvol')) { if (!$('#player').hidden && !P.mini) showUi(); return; }
   if (!$('#pmenu').hidden) { $('#pmenu').hidden = true; showUi(); return; }
   const now = Date.now(), r = $('#player').getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
   if (!P.live && now - lastTap < 280) {
@@ -1253,7 +1295,7 @@ $('#perr').addEventListener('click', e => { const b = e.target.closest('[data-pe
 document.addEventListener('focusin', e => { const w = e.target && e.target.closest && e.target.closest('#welcome'); if (w) try { e.target.scrollIntoView({ block: 'nearest' }); } catch { } });
 /* ============ kayıt (yalnızca Windows uygulaması) ============ */
 let REC = null;
-function recUi() { const b = $('#prec'); if (!b) return; b.hidden = !(window.ogRec && P.item && P.live) && !REC; b.classList.toggle('on', !!REC); b.title = REC ? 'Kaydı durdur' : 'Kaydet'; }
+function recUi() { const b = $('#prec'); if (!b) return; b.hidden = !(window.ogRec && P.item && P.live) && !REC; b.classList.toggle('on', !!REC); $('b', b).textContent = b.title = REC ? 'Kaydı durdur' : 'Kaydet'; }
 async function startRec(v) {
   const it = P.item; if (!it || REC) return;
   let ms; if (v === 'ep') { const nn = nowNext(it); ms = nn ? nn.cur[1] - Date.now() + 5 * 60000 : 3600000; } else ms = +v * 60000;
@@ -1295,7 +1337,7 @@ $('#pmenu').addEventListener('click', e => {
   else if (g === 'a') P.hls.audioTrack = +v;
   else if (g === 's') { if (P.hls) { P.hls.subtitleDisplay = +v >= 0; P.hls.subtitleTrack = +v; } else { const subs = [...V.textTracks].filter(t => t.kind === 'subtitles' || t.kind === 'captions'); subs.forEach((t, i) => t.mode = i === +v ? 'showing' : 'disabled'); } }
   else if (g === 'r') V.playbackRate = +v;
-  else if (g === 'ar') { S.aspect = v; V.style.objectFit = v; $('#paspect').textContent = ASPECT_BTN[v]; saveSt(); }
+  else if (g === 'ar') { S.aspect = v; V.style.objectFit = v; $('#paspect b').textContent = ASPECT_BTN[v]; saveSt(); }
   else if (g === 'b') { S.buf = v; saveSt(); loadItem(P.item); $('#pmenu').hidden = true; toast('Tampon güncellendi'); return; }
   else if (g === 'xf') { S.xfmt = v; saveSt(); loadItem(P.item); $('#pmenu').hidden = true; toast('Yayın biçimi: ' + v.toUpperCase()); return; }
   else if (g === 'e') { S.engine = v; saveSt(); loadItem(P.item); $('#pmenu').hidden = true; return; }
@@ -1485,7 +1527,7 @@ setInterval(() => { tickClock(); if ($('#player').hidden && tab === 'live' && ep
 /* ============ görünüm: klasik / V13 / V15 ============ */
 const rnd = (() => { let q = 15; return () => (q = (q * 16807) % 2147483647) / 2147483647; })();
 function sceneHtml(kind) {
-  if (kind === 'v28') return `<div style="position:absolute;inset:0;background:radial-gradient(1000px 700px at 50% 0%,rgba(139,92,255,.45),transparent 70%),radial-gradient(800px 600px at 8% 55%,rgba(44,107,255,.30),transparent 70%),radial-gradient(800px 600px at 92% 55%,rgba(20,200,200,.26),transparent 70%),#05060D"></div>`;
+  if (kind === 'v28') return `<div style="position:absolute;inset:0;background:radial-gradient(1000px 700px at 50% 0%,rgba(92,152,255,.45),transparent 70%),radial-gradient(800px 600px at 8% 55%,rgba(44,107,255,.30),transparent 70%),radial-gradient(800px 600px at 92% 55%,rgba(20,200,200,.26),transparent 70%),#05080d"></div>`;
   if (kind === 'v13') return `<div style="position:absolute;inset:0;background:linear-gradient(180deg,#0B1B33 0%,#1F3F63 30%,#D9703A 62%,#F7B25B 72%,#2A1A22 73%,#0A0C12 100%)"></div>
 <div style="position:absolute;left:1180px;top:290px;width:520px;height:520px;border-radius:50%;background:radial-gradient(circle,#FFF3D0 0,#FFC46B 18%,rgba(255,150,70,.55) 36%,rgba(255,120,60,0) 68%)"></div>
 <div style="position:absolute;left:1370px;top:480px;width:140px;height:140px;border-radius:50%;background:#FFF6DC;box-shadow:0 0 120px 50px rgba(255,190,100,.8)"></div>
@@ -1495,17 +1537,17 @@ function sceneHtml(kind) {
 <div style="position:absolute;left:0;right:0;bottom:120px;height:260px;background:#0C111D;clip-path:polygon(0 55%,12% 35%,24% 58%,36% 28%,47% 55%,58% 34%,70% 60%,81% 30%,92% 52%,100% 40%,100% 100%,0 100%)"></div>
 <div style="position:absolute;left:1352px;top:632px;width:34px;height:110px;background:#05070C;border-radius:16px 16px 4px 4px"></div><div style="position:absolute;left:1357px;top:604px;width:24px;height:24px;border-radius:50%;background:#05070C"></div>`;
   const bld = (x, w, h) => { const col = ['rgba(90,240,255,.95)', 'rgba(255,205,120,.95)', 'rgba(255,110,190,.95)'][Math.floor(rnd() * 3)], sx = [18, 22, 26][Math.floor(rnd() * 3)], sy = [26, 30, 34][Math.floor(rnd() * 3)];
-    return `<div style="position:absolute;left:${x}px;bottom:150px;width:${w}px;height:${h}px;background-color:#0A0618;background-image:radial-gradient(circle,${col} 2px,transparent 3px),linear-gradient(180deg,rgba(255,80,160,.2),rgba(0,0,0,0) 40%);background-size:${sx}px ${sy}px,100% 100%;background-position:6px 8px,0 0;box-shadow:inset 0 3px 0 rgba(120,200,255,.4)"></div>`; };
+    return `<div style="position:absolute;left:${x}px;bottom:150px;width:${w}px;height:${h}px;background-color:#060d18;background-image:radial-gradient(circle,${col} 2px,transparent 3px),linear-gradient(180deg,rgba(255,80,160,.2),rgba(0,0,0,0) 40%);background-size:${sx}px ${sy}px,100% 100%;background-position:6px 8px,0 0;box-shadow:inset 0 3px 0 rgba(120,200,255,.4)"></div>`; };
   let far = '', near = '', x = -30;
-  while (x < 1940) { const w = 90 + Math.floor(rnd() * 110), h = 80 + Math.floor(rnd() * 220); far += `<div style="position:absolute;left:${x}px;bottom:150px;width:${w}px;height:${h}px;background:#1B0B3A;opacity:.85"></div>`; x += w - Math.floor(rnd() * 20); }
+  while (x < 1940) { const w = 90 + Math.floor(rnd() * 110), h = 80 + Math.floor(rnd() * 220); far += `<div style="position:absolute;left:${x}px;bottom:150px;width:${w}px;height:${h}px;background:#0b1c3a;opacity:.85"></div>`; x += w - Math.floor(rnd() * 20); }
   x = -20; while (x < 1940) { const w = 70 + Math.floor(rnd() * 100), h = 110 + Math.floor(rnd() * 290); near += bld(x, w, h); x += w + Math.floor(rnd() * 18) - 10; }
   const city = far + near;
-  return `<div style="position:absolute;inset:0;background:linear-gradient(180deg,#07031A 0%,#240A4D 34%,#8F1D7A 60%,#FF5E7E 75%,#FFB36B 85%,#0B0614 85.5%)"></div>
+  return `<div style="position:absolute;inset:0;background:linear-gradient(180deg,#030c1a 0%,#0a224d 34%,#8F1D7A 60%,#FF5E7E 75%,#FFB36B 85%,#060b14 85.5%)"></div>
 <div style="position:absolute;left:1180px;top:70px;width:560px;height:560px;border-radius:50%;background:radial-gradient(circle,rgba(255,110,180,.4),rgba(255,110,180,0) 65%)"></div>
-<div style="position:absolute;left:1240px;top:130px;width:440px;height:440px;border-radius:50%;background:linear-gradient(180deg,#FFE27A 0,#FF6FA8 55%,#B13CFF 100%);-webkit-mask-image:repeating-linear-gradient(180deg,#000 0 30px,transparent 30px 38px);mask-image:repeating-linear-gradient(180deg,#000 0 30px,transparent 30px 38px);filter:drop-shadow(0 0 80px rgba(255,90,170,.7))"></div>
+<div style="position:absolute;left:1240px;top:130px;width:440px;height:440px;border-radius:50%;background:linear-gradient(180deg,#FFE27A 0,#FF6FA8 55%,#3c7eff 100%);-webkit-mask-image:repeating-linear-gradient(180deg,#000 0 30px,transparent 30px 38px);mask-image:repeating-linear-gradient(180deg,#000 0 30px,transparent 30px 38px);filter:drop-shadow(0 0 80px rgba(255,90,170,.7))"></div>
 <div style="position:absolute;left:0;right:0;top:560px;height:380px;background:linear-gradient(180deg,rgba(255,94,126,0),rgba(255,94,126,.28) 70%,rgba(255,180,110,.2))"></div>${city}
 <div style="position:absolute;left:980px;top:262px;font-size:46px;font-weight:800;letter-spacing:.12em;color:#5AF0FF;text-shadow:0 0 12px #5AF0FF,0 0 40px #00B8D9;transform:rotate(-4deg)">OG</div>
-<div style="position:absolute;left:0;right:0;top:930px;bottom:0;background:linear-gradient(180deg,#16082F,#06030F)"></div>
+<div style="position:absolute;left:0;right:0;top:930px;bottom:0;background:linear-gradient(180deg,#08162f,#03070f)"></div>
 <div style="position:absolute;left:0;right:0;top:930px;height:150px;overflow:hidden;opacity:.3;filter:blur(2px);-webkit-mask-image:linear-gradient(180deg,#000,transparent);mask-image:linear-gradient(180deg,#000,transparent)"><div style="position:absolute;left:0;top:-930px;width:1920px;height:1080px;transform:scaleY(-1);transform-origin:0 930px">${city}</div></div>
 <div style="position:absolute;left:0;right:0;top:934px;height:3px;background:linear-gradient(90deg,rgba(0,0,0,0),#5AF0FF,#FF3EA5,rgba(0,0,0,0));box-shadow:0 0 30px 6px rgba(255,62,165,.6)"></div>
 <div style="position:absolute;inset:0;background:repeating-linear-gradient(105deg,rgba(255,255,255,.06) 0 1px,transparent 1px 16px);opacity:.5"></div>`;
@@ -1519,7 +1561,7 @@ function applySkin() {
 }
 addEventListener('resize', fitScene);
 let hItems = [];
-const V8_ICO = {live: "<svg viewBox=\"0 0 260 260\" xmlns=\"http://www.w3.org/2000/svg\"> <defs><linearGradient id=\"tb\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\"1\" stop-color=\"#B9CCFF\"/></linearGradient><linearGradient id=\"ts\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#1B2F78\"/><stop offset=\"1\" stop-color=\"#0A1238\"/></linearGradient></defs> <g stroke=\"#fff\" stroke-width=\"9\" stroke-linecap=\"round\" fill=\"none\"><path d=\"M130 82 L88 30\"/><path d=\"M130 82 L172 30\"/></g> <g stroke=\"rgba(255,255,255,.7)\" stroke-width=\"6\" stroke-linecap=\"round\" fill=\"none\"><path d=\"M60 22 Q44 36 56 54\"/><path d=\"M42 14 Q18 36 38 66\"/><path d=\"M200 22 Q216 36 204 54\"/><path d=\"M218 14 Q242 36 222 66\"/></g> <circle cx=\"88\" cy=\"30\" r=\"8\" fill=\"#fff\"/><circle cx=\"172\" cy=\"30\" r=\"8\" fill=\"#fff\"/> <rect x=\"28\" y=\"82\" width=\"204\" height=\"140\" rx=\"30\" fill=\"url(#tb)\"/> <rect x=\"44\" y=\"98\" width=\"140\" height=\"108\" rx=\"20\" fill=\"url(#ts)\"/> <path d=\"M60 190 L96 150 L120 176 L146 140 L170 190 Z\" fill=\"rgba(106,165,255,.35)\"/> <circle cx=\"76\" cy=\"118\" r=\"8\" fill=\"#FF3D71\"/><text x=\"92\" y=\"124\" font-size=\"16\" font-weight=\"800\" fill=\"#fff\" font-family=\"Plus Jakarta Sans,sans-serif\" letter-spacing=\"2\">CANLI</text> <circle cx=\"208\" cy=\"124\" r=\"10\" fill=\"#7A93D6\"/><circle cx=\"208\" cy=\"156\" r=\"10\" fill=\"#7A93D6\"/><rect x=\"198\" y=\"182\" width=\"20\" height=\"6\" rx=\"3\" fill=\"#7A93D6\"/> <rect x=\"60\" y=\"222\" width=\"22\" height=\"14\" rx=\"5\" fill=\"#B9CCFF\"/><rect x=\"178\" y=\"222\" width=\"22\" height=\"14\" rx=\"5\" fill=\"#B9CCFF\"/></svg>", movie: "<svg viewBox=\"0 0 260 260\" xmlns=\"http://www.w3.org/2000/svg\"> <defs><linearGradient id=\"cb\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\"1\" stop-color=\"#D9C9FF\"/></linearGradient></defs> <g transform=\"rotate(-14 130 70)\"><rect x=\"30\" y=\"38\" width=\"200\" height=\"44\" rx=\"12\" fill=\"#1A0E3A\"/> <path d=\"M52 38 L82 38 L58 82 L28 82 Z M104 38 L134 38 L110 82 L80 82 Z M156 38 L186 38 L162 82 L132 82 Z M208 38 L232 38 L232 62 L214 82 L184 82 Z\" fill=\"#fff\"/></g> <rect x=\"30\" y=\"92\" width=\"200\" height=\"132\" rx=\"20\" fill=\"url(#cb)\"/> <rect x=\"30\" y=\"92\" width=\"200\" height=\"22\" fill=\"#1A0E3A\" opacity=\".12\"/> <path d=\"M108 128 L108 192 L166 160 Z\" fill=\"#6A3BD6\"/> <g fill=\"#6A3BD6\" opacity=\".55\"><rect x=\"46\" y=\"200\" width=\"30\" height=\"8\" rx=\"4\"/><rect x=\"184\" y=\"200\" width=\"30\" height=\"8\" rx=\"4\"/></g> <g fill=\"#fff\" opacity=\".9\"><circle cx=\"48\" cy=\"104\" r=\"3.5\"/><circle cx=\"212\" cy=\"104\" r=\"3.5\"/></g></svg>", series: "<svg viewBox=\"0 0 260 260\" xmlns=\"http://www.w3.org/2000/svg\"> <defs><linearGradient id=\"s1\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\"1\" stop-color=\"#BFF3F0\"/></linearGradient></defs> <rect x=\"64\" y=\"22\" width=\"132\" height=\"22\" rx=\"11\" fill=\"rgba(255,255,255,.35)\"/> <rect x=\"46\" y=\"52\" width=\"168\" height=\"28\" rx=\"14\" fill=\"rgba(255,255,255,.6)\"/> <rect x=\"24\" y=\"90\" width=\"212\" height=\"140\" rx=\"26\" fill=\"url(#s1)\"/> <path d=\"M112 124 L112 198 L172 161 Z\" fill=\"#0E8F94\"/> <rect x=\"40\" y=\"104\" width=\"42\" height=\"22\" rx=\"11\" fill=\"#0E8F94\"/><text x=\"61\" y=\"120\" font-size=\"14\" font-weight=\"800\" fill=\"#fff\" text-anchor=\"middle\" font-family=\"Plus Jakarta Sans,sans-serif\">S1</text> <g fill=\"#0E8F94\" opacity=\".55\"><circle cx=\"190\" cy=\"212\" r=\"5\"/><circle cx=\"206\" cy=\"212\" r=\"5\"/><circle cx=\"222\" cy=\"212\" r=\"5\" opacity=\".5\"/></g></svg>"};
+const V8_ICO = {live: "<svg viewBox=\"0 0 260 260\" xmlns=\"http://www.w3.org/2000/svg\"> <defs><linearGradient id=\"tb\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\"1\" stop-color=\"#B9CCFF\"/></linearGradient><linearGradient id=\"ts\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#1b4278\"/><stop offset=\"1\" stop-color=\"#0a1d38\"/></linearGradient></defs> <g stroke=\"#fff\" stroke-width=\"9\" stroke-linecap=\"round\" fill=\"none\"><path d=\"M130 82 L88 30\"/><path d=\"M130 82 L172 30\"/></g> <g stroke=\"rgba(255,255,255,.7)\" stroke-width=\"6\" stroke-linecap=\"round\" fill=\"none\"><path d=\"M60 22 Q44 36 56 54\"/><path d=\"M42 14 Q18 36 38 66\"/><path d=\"M200 22 Q216 36 204 54\"/><path d=\"M218 14 Q242 36 222 66\"/></g> <circle cx=\"88\" cy=\"30\" r=\"8\" fill=\"#fff\"/><circle cx=\"172\" cy=\"30\" r=\"8\" fill=\"#fff\"/> <rect x=\"28\" y=\"82\" width=\"204\" height=\"140\" rx=\"30\" fill=\"url(#tb)\"/> <rect x=\"44\" y=\"98\" width=\"140\" height=\"108\" rx=\"20\" fill=\"url(#ts)\"/> <path d=\"M60 190 L96 150 L120 176 L146 140 L170 190 Z\" fill=\"rgba(106,165,255,.35)\"/> <circle cx=\"76\" cy=\"118\" r=\"8\" fill=\"#FF3D71\"/><text x=\"92\" y=\"124\" font-size=\"16\" font-weight=\"800\" fill=\"#fff\" font-family=\"Plus Jakarta Sans,sans-serif\" letter-spacing=\"2\">CANLI</text> <circle cx=\"208\" cy=\"124\" r=\"10\" fill=\"#7A93D6\"/><circle cx=\"208\" cy=\"156\" r=\"10\" fill=\"#7A93D6\"/><rect x=\"198\" y=\"182\" width=\"20\" height=\"6\" rx=\"3\" fill=\"#7A93D6\"/> <rect x=\"60\" y=\"222\" width=\"22\" height=\"14\" rx=\"5\" fill=\"#B9CCFF\"/><rect x=\"178\" y=\"222\" width=\"22\" height=\"14\" rx=\"5\" fill=\"#B9CCFF\"/></svg>", movie: "<svg viewBox=\"0 0 260 260\" xmlns=\"http://www.w3.org/2000/svg\"> <defs><linearGradient id=\"cb\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\"1\" stop-color=\"#c9ddff\"/></linearGradient></defs> <g transform=\"rotate(-14 130 70)\"><rect x=\"30\" y=\"38\" width=\"200\" height=\"44\" rx=\"12\" fill=\"#0e1e3a\"/> <path d=\"M52 38 L82 38 L58 82 L28 82 Z M104 38 L134 38 L110 82 L80 82 Z M156 38 L186 38 L162 82 L132 82 Z M208 38 L232 38 L232 62 L214 82 L184 82 Z\" fill=\"#fff\"/></g> <rect x=\"30\" y=\"92\" width=\"200\" height=\"132\" rx=\"20\" fill=\"url(#cb)\"/> <rect x=\"30\" y=\"92\" width=\"200\" height=\"22\" fill=\"#0e1e3a\" opacity=\".12\"/> <path d=\"M108 128 L108 192 L166 160 Z\" fill=\"#3b74d6\"/> <g fill=\"#3b74d6\" opacity=\".55\"><rect x=\"46\" y=\"200\" width=\"30\" height=\"8\" rx=\"4\"/><rect x=\"184\" y=\"200\" width=\"30\" height=\"8\" rx=\"4\"/></g> <g fill=\"#fff\" opacity=\".9\"><circle cx=\"48\" cy=\"104\" r=\"3.5\"/><circle cx=\"212\" cy=\"104\" r=\"3.5\"/></g></svg>", series: "<svg viewBox=\"0 0 260 260\" xmlns=\"http://www.w3.org/2000/svg\"> <defs><linearGradient id=\"s1\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#FFFFFF\"/><stop offset=\"1\" stop-color=\"#BFF3F0\"/></linearGradient></defs> <rect x=\"64\" y=\"22\" width=\"132\" height=\"22\" rx=\"11\" fill=\"rgba(255,255,255,.35)\"/> <rect x=\"46\" y=\"52\" width=\"168\" height=\"28\" rx=\"14\" fill=\"rgba(255,255,255,.6)\"/> <rect x=\"24\" y=\"90\" width=\"212\" height=\"140\" rx=\"26\" fill=\"url(#s1)\"/> <path d=\"M112 124 L112 198 L172 161 Z\" fill=\"#0E8F94\"/> <rect x=\"40\" y=\"104\" width=\"42\" height=\"22\" rx=\"11\" fill=\"#0E8F94\"/><text x=\"61\" y=\"120\" font-size=\"14\" font-weight=\"800\" fill=\"#fff\" text-anchor=\"middle\" font-family=\"Plus Jakarta Sans,sans-serif\">S1</text> <g fill=\"#0E8F94\" opacity=\".55\"><circle cx=\"190\" cy=\"212\" r=\"5\"/><circle cx=\"206\" cy=\"212\" r=\"5\"/><circle cx=\"222\" cy=\"212\" r=\"5\" opacity=\".5\"/></g></svg>"};
 
 function skinHome28(h, name) {
   hItems = []; const now = Date.now(), pl = curPl();
@@ -1545,7 +1587,7 @@ function skinHome28(h, name) {
   const dlSub = dlActCount ? dlActCount + ' indiriliyor…' : (dlCount ? dlCount + ' video · Çevrimdışı' : 'Çevrimdışı izle');
   h.innerHTML = `<div class="v8"><div class="v8t"><div class="v8lg">${logoSvg(50)}<span class="v8bn">OG <b>PLAYER</b></span></div><span class="v8sp"></span>${stText ? `<button class="v8st" data-act="plchoose"><i class="${stOk ? '' : 'bad'}"></i><span>${esc(stText)}</span>${playlists.length > 1 ? ' ▾' : ''}</button>` : ''}<div class="clock"><div id="hclock"></div><div id="hdate"></div></div></div>
   <div class="v8cs">${card('live', 'Canlı TV', 'TÜM KANALLAR', data.live.length, 'kanal', liveSub, true)}${card('movie', 'Filmler', 'FİLMLER', data.movie.length, 'film', movieSub, false)}${card('series', 'Diziler', 'DİZİLER', data.series.length, 'dizi', seriesSub, false)}</div>
-  <div class="v8d">${dk('search', 'Ara', 'Kanal, film, dizi', '#3B82F6,#1D4ED8', IC.search)}${dk('fav', 'Favoriler', favs.size + ' öğe', '#FBA31A,#E8590C', IC.fav)}${dk('dl', 'İndirilenler', dlSub, '#14B8A6,#0F766E', IC.dl)}${dk('hist', 'Geçmiş', histN ? histN + ' kayıt' : 'Son izlenenler', '#A855F7,#6D28D9', IC.hist)}${dk('upd', 'Liste yenile', upd, '#10C98F,#0B8A62', IC.refresh)}${dk('appupd', 'Güncel mi?', 'v' + APP_VER, '#06B6D4,#0284C7', IC.refresh)}${dk('set', 'Ayarlar', 'Oynatıcı, sistem', '#64748B,#334155', IC.set)}${dk('lists', 'Listeler', playlists.length + ' liste', '#F43F5E,#BE123C', IC.list)}</div>
+  <div class="v8d">${dk('search', 'Ara', 'Kanal, film, dizi', '#3B82F6,#1D4ED8', IC.search)}${dk('fav', 'Favoriler', favs.size + ' öğe', '#FBA31A,#E8590C', IC.fav)}${dk('dl', 'İndirilenler', dlSub, '#14B8A6,#0F766E', IC.dl)}${dk('hist', 'Geçmiş', histN ? histN + ' kayıt' : 'Son izlenenler', '#558df7,#2868d9', IC.hist)}${dk('upd', 'Liste yenile', upd, '#10C98F,#0B8A62', IC.refresh)}${dk('appupd', 'Güncel mi?', 'v' + APP_VER, '#06B6D4,#0284C7', IC.refresh)}${dk('set', 'Ayarlar', 'Oynatıcı, sistem', '#64748B,#334155', IC.set)}${dk('lists', 'Listeler', playlists.length + ' liste', '#F43F5E,#BE123C', IC.list)}</div>
   <div class="v8f">${footHtml()}</div></div>`;
 }
 function skinHome(h, name) {
@@ -1628,7 +1670,7 @@ async function otaCheck(manual) {
   try {
     const r = await fetch(OTA_BASE + 'version.json?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) throw new Error('http ' + r.status);
-    const j = await r.json();
+    const j = await r.json(); LS.set('tvr', j.logo ? 1 : 0);
     if (cmpVer(j.ver, APP_VER) > 0) { otaBar(j.native && cmpVer(j.native, NATIVE_VER) > 0 ? 'native' : 'ota', j); return 'new'; }
     if (manual) toast('Güncel sürümdesin · v' + APP_VER); return 'ok';
   } catch (e) { if (manual) toast('Güncelleme denetlenemedi. İnternet bağlantısını kontrol et.'); return 'err'; }
@@ -1664,8 +1706,13 @@ setTimeout(() => { try { localStorage.setItem('og.ota.n', '0'); if (!window.__og
 if (S.ota !== 'off') { setTimeout(() => otaCheck(false), 6000); setInterval(() => otaCheck(false), 6 * 3600 * 1000); }
 /* ============ çevrimdışı indir & izle (Android + Windows) ============ */
 let dlModalOpen = false;
-const fmtBytes = b => !b ? '0 MB' : b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
+const fmtBytes = b => !b ? '0 MB' : b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
 const saveDl = () => LS.set('dl', dlMeta);
+/* yarım kalanlar: uygulama kapansa da unutulmaz, kaldığı yerden sürer */
+let dlFail = LS.get('dlf', {});
+const saveAct = () => LS.set('dlf', Object.assign({}, dlFail, Object.fromEntries(Object.values(dlActive).map(a => [a.k, { ...a, msg: '' }]))));
+function resumeDl(k) { const a = dlFail[k]; if (a) startDownload(a); }
+function dropFail(k) { delete dlFail[k]; saveAct(); const id = dlId(k); if (window.ogDl) window.ogDl.remove(id); else if (hasNativeFs()) Capacitor.Plugins.OGNative.dlDelete({ id }).catch(() => { }); refreshDlUi(); }
 function updateDlBar() {
   const bar = $('#dlbar'); if (!bar) return;
   const list = Object.values(dlActive);
@@ -1674,7 +1721,7 @@ function updateDlBar() {
   const more = list.length > 1 ? ` (+${list.length - 1} sırada)` : '';
   const st = cur.status === 'queued'
     ? 'Sunucuya bağlanıyor / sırada…'
-    : (cur.pct >= 0 ? `%${cur.pct} · ${cur.mb} / ${cur.totalMb} MB` : `${cur.mb} MB indirildi…`);
+    : cur.status === 'waiting' ? 'Bağlantı koptu, yeniden bağlanıyor…' : (cur.pct >= 0 ? `%${cur.pct} · ${cur.mb} / ${cur.totalMb} MB` : cur.mb ? `${cur.mb} MB indirildi…` : 'Başlıyor…');
   const pct = cur.status === 'queued' ? 4 : (cur.pct >= 0 ? Math.max(3, cur.pct) : 30);
   bar.innerHTML = `<div class="dlm"><div class="dlt">⬇ ${esc(cur.n)}${more}</div><div class="dls">${esc(st)}</div><div class="bar"><i style="width:${pct}%"></i></div></div><button class="btn sec" data-dlb="open">İndirilenler</button><button class="btn bad" data-dlb="can" data-k="${esc(cur.k)}">İptal</button>`;
   bar.hidden = false;
@@ -1712,8 +1759,10 @@ function startDownload(item) {
   const u = fixHost(item, item.u);
   const ext = extOf(u) || 'mp4';
   if (ext === 'm3u8') return toast('HLS (.m3u8) biçimli içerik indirilemiyor; sadece MP4/MKV dosyalar indirilebilir.', 4500);
-  dlActive[item.k] = { k: item.k, n: item.n, l: item.l || '', g: item.g || '', kind: item.kind, pid: item.pid || '', u: item.u, status: 'queued', pct: 0, mb: 0, totalMb: 0 };
-  const payload = { id: dlId(item.k), url: u, ext };
+  dlActive[item.k] = { k: item.k, n: item.n, l: item.l || '', g: item.g || '', kind: item.kind, sk: item.sk || '', pid: item.pid || '', u: item.u, status: 'queued', pct: 0, mb: 0, totalMb: 0 };
+  delete dlFail[item.k]; saveAct();
+  const payload = { id: dlId(item.k), url: u, ext, name: shownOf(item).filter(Boolean).slice(0, item.kind === 'series' ? 2 : 1).join(', ') };
+  saveAct();
   if (window.ogDl) window.ogDl.start(payload);
   else Capacitor.Plugins.OGNative.dlStart(payload).catch(() => { });
   toast('⬇ İndirme sırasına eklendi: ' + item.n, 3000);
@@ -1721,7 +1770,7 @@ function startDownload(item) {
 }
 function cancelDownload(k) {
   const id = dlId(k);
-  delete dlActive[k];
+  delete dlActive[k]; saveAct();
   if (window.ogDl) window.ogDl.cancel(id);
   else if (hasNativeFs() && Capacitor.Plugins.OGNative.dlCancel) Capacitor.Plugins.OGNative.dlCancel({ id }).catch(() => { });
   toast('İndirme iptal edildi');
@@ -1740,7 +1789,7 @@ function findDlKeyById(id) {
 }
 function onDlEvent(ev) {
   if (!ev || !ev.id) return;
-  const k = findDlKeyById(ev.id);
+  const k = findDlKeyById(ev.id); setTimeout(pUi, 0);
   if (ev.type === 'dlProgress' && k && dlActive[k]) {
     Object.assign(dlActive[k], { status: ev.status || 'downloading', pct: ev.pct, mb: ev.mb || 0, totalMb: ev.totalMb || 0 });
     updateDlBar();
@@ -1753,24 +1802,25 @@ function onDlEvent(ev) {
     }
   } else if (ev.type === 'dlDone' && k) {
     const a = dlActive[k] || dlMeta[k] || { k, n: 'İndirilen video', l: '', g: '', kind: 'movie', pid: '' };
-    dlMeta[k] = { k: a.k, n: a.n, l: a.l || '', g: a.g || '', kind: a.kind || 'movie', pid: a.pid || '', u: a.u || '', path: ev.path, sizeBytes: ev.sizeBytes || 0, ts: Date.now() };
-    delete dlActive[k];
+    dlMeta[k] = { k: a.k, n: a.n, l: a.l || '', g: a.g || '', kind: a.kind || 'movie', pid: a.pid || '', sk: a.sk || '', u: a.u || '', path: ev.path, sizeBytes: ev.sizeBytes || 0, ts: Date.now() };
+    delete dlActive[k]; delete dlFail[k]; saveAct();
     saveDl();
     const epb = [...document.querySelectorAll('[data-epk]')].find(x => x.dataset.epk === k);
     if (epb) { epb.classList.remove('act'); epb.classList.add('ok'); epb.textContent = '✓ Hazır'; }
     syncOfflineDisk().then(refreshDlUi);
     toast('✓ İndirme tamamlandı (Çevrimdışı hazır): ' + dlMeta[k].n, 4500);
   } else if (ev.type === 'dlCanceled' && k) {
-    delete dlActive[k];
+    delete dlActive[k]; saveAct();
     const epb = [...document.querySelectorAll('[data-epk]')].find(x => x.dataset.epk === k);
     if (epb) { epb.classList.remove('act', 'ok'); epb.textContent = '⬇ İndir'; }
     refreshDlUi();
   } else if (ev.type === 'dlError' && k) {
     const nm = dlActive[k] ? dlActive[k].n : '';
-    delete dlActive[k];
+    if (dlActive[k]) dlFail[k] = { ...dlActive[k], mb: ev.mb || dlActive[k].mb || 0, msg: ev.message || '' };
+    delete dlActive[k]; saveAct();
     const epb = [...document.querySelectorAll('[data-epk]')].find(x => x.dataset.epk === k);
     if (epb) { epb.classList.remove('act', 'ok'); epb.textContent = '⬇ İndir'; }
-    toast('İndirme başarısız' + (nm ? ' (' + nm + ')' : '') + ': ' + (ev.message || ''), 5000);
+    toast('İndirme durdu' + (nm ? ' (' + nm + ')' : '') + '. ' + (ev.message || '') + '. İnen kısım İndirilenlerde duruyor, oradan sürdürebilirsin.', 9000);
     refreshDlUi();
   }
 }
@@ -1785,7 +1835,7 @@ function openDownloads() {
   const actHtml = acts.length ? `<h3>İndiriliyor (${acts.length})</h3>` + acts.map(a => `
     <div class="dli"><div class="meta" style="flex:1;min-width:0">
       <div class="nm">${esc(a.n)}</div>
-      <div class="sub">${a.status === 'queued' ? 'Sırada bekliyor…' : (a.pct >= 0 ? `%${a.pct} · ${a.mb} / ${a.totalMb} MB` : `${a.mb} MB indirildi…`)}</div>
+      <div class="sub">${a.status === 'queued' ? 'Sırada bekliyor…' : (a.pct >= 0 ? `%${a.pct} · ${a.mb} / ${a.totalMb} MB` : a.mb ? `${a.mb} MB indirildi…` : 'Başlıyor…')}</div>
       <div class="bar"><i style="width:${Math.max(4, a.pct || 4)}%"></i></div>
     </div><button class="btn bad sm" data-dlcan="${esc(a.k)}">İptal</button></div>`).join('') : '';
   const doneHtml = done.length ? `<h3>Çevrimdışı Hazır (${done.length})</h3>` + done.map(x => {
@@ -1864,6 +1914,8 @@ function findHdTwin(it) {
           if (ev.type === 'ready') { P.playing = true; P.started = true; clearTimeout(P.healT); }
           else if (ev.type === 'progress') { saveExoProgress(ev.pos, ev.dur); }
           else if (ev.type === 'close') { if (ev.dur > 30) saveExoProgress(ev.pos, ev.dur); doClose(); }
+          else if (ev.type === 'list') { const it = P.item; closePlayer(); setTimeout(() => showInList(it), 60); }
+          else if (ev.type === 'recDone') { const d = new Date(ev.start || Date.now()), k = ev.id; dlMeta[k] = { k, n: ev.title + ', ' + d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' }) + ' ' + hm(d.getTime()), l: ev.logo || '', path: ev.path, sizeBytes: ev.sizeBytes, ts: Date.now(), kind: 'movie', rec: 1, g: 'Kayıt' }; saveDl(); refreshDlUi(); }
           else if (ev.type === 'step') { step(ev.d || 1); }
           else if (ev.type === 'goFull') { goFull(); }
           else if (ev.type === 'aspect' && ev.aspect) { S.aspect = ev.aspect; saveSt(); }
@@ -1871,7 +1923,7 @@ function findHdTwin(it) {
           else if (ev.type === 'fav' && P.item) { toggleFav(P.item); toast(favs.has(P.item.k) ? 'Favorilere eklendi' : 'Favorilerden çıkarıldı', 1600); }
           else if (ev.type === 'ended') {
             if (ev.dur > 30) saveExoProgress(ev.pos, ev.dur);
-            if (P.item && P.item.kind === 'series' && P.qi < P.queue.length - 1) { toast('Sonraki bölüm başlıyor…'); setTimeout(() => step(1), 1200); }
+            if (hasNextEp()) { toast('Sonraki bölüm başlıyor…'); setTimeout(() => step(1), 1200); }
           } else if (ev.type === 'error') {
             if (P.item && P.item.pid && !P.healed) tryHeal(ev.message || 'Yayın açılamadı', false);
           }
@@ -1881,6 +1933,8 @@ function findHdTwin(it) {
   } catch { }
   if (window.ogDl) { hasOffline = true; window.ogDl.onEvent(ev => onDlEvent(ev)); }
   await syncOfflineDisk();
+  /* uygulama kapanınca yarım kalanlar */
+  setTimeout(() => { for (const k of Object.keys(dlFail)) if (dlMeta[k]) { delete dlFail[k]; } else if (!dlFail[k].msg && !dlActive[k]) startDownload(dlFail[k]); saveAct(); }, 6000);
   for (const p of playlists) { const d = await idb.get('pl:' + p.id); if (d) store[p.id] = d; newMap[p.id] = await idb.get('new:' + p.id) || {}; delete p.fresh; }
   rebuild(); setTab('home');
   if (!playlists.length && !Object.keys(dlMeta).length) showLogin(false);

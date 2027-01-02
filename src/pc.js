@@ -2,7 +2,7 @@
 /* ============ Windows (EXE) geliştirmeleri — v2.7.0 ============ */
 window.OG_APK = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 /* telefonda, TV kutusunda ve dar pencerede canlı liste ana ekrandadır */
-window.OG_LISTE_ANADA = () => OG_APK || innerWidth < 860 || innerHeight <= 640;
+window.OG_LISTE_ANADA = () => true; /* kanallar her cihazda aynı sayfada */
 if (window.OG_PC !== 0) (() => {
   document.documentElement.classList.add('pc');
   const mk = (id, parent = document.body) => { const d = document.createElement('div'); d.id = id; d.hidden = true; parent.appendChild(d); return d; };
@@ -233,7 +233,7 @@ if (window.OG_PC !== 0) (() => {
   let nxT = 0;
   function hideNext() { clearInterval(nxT); nx.hidden = true; }
   window.pcNext = () => {
-    if (!P.item || P.item.kind !== 'series' || P.qi >= P.queue.length - 1) return false;
+    if (!hasNextEp()) return false;
     const n = P.queue[P.qi + 1]; let s = 8; hideNext();
     nx.innerHTML = `<span class="pc-th">${img(n.l)}</span><div><small>Sonraki bölüm <b id="pcsec">${s}</b> saniye içinde</small><h3>${esc(n.n)}</h3><button class="pcd-b pcd-main" data-a="go">${ic(IC.play)}Şimdi oynat</button><button class="pcd-b" data-a="no">İptal</button></div>`;
     nx.hidden = false; showUi(); focusIn(nx, '[data-a="go"]');
@@ -253,7 +253,7 @@ if (window.OG_PC !== 0) (() => {
   function drawZap() {
     const q = P.queue, a = Math.max(0, Math.min(zi - 4, q.length - 9));
     zap.innerHTML = `<div class="pc-zhead"><span>◀ ▶ kanal seç · Enter izle · 0 önceki kanal</span>${last ? `<button data-a="last">⟲ ${esc(last.n)}</button>` : ''}${P.item && P.item.ar ? '<button data-a="arch">⏮ Geçmiş yayınlar</button>' : ''}</div>
-    <div class="pc-zrow">${q.slice(a, a + 9).map((x, j) => { const i = a + j, nn = nowNext(x); return `<button class="pc-z ${P.item && x.k === P.item.k ? 'on' : ''}" data-i="${i}"><small>${chNo(x, i)}</small><span class="pc-th">${img(x.l)}<em>${esc(x.n.charAt(0))}</em></span><b>${esc(x.n)}</b><small>${nn ? esc(nn.cur[2]) : ''}</small></button>`; }).join('')}</div>`;
+    <div class="pc-zrow">${q.slice(a, a + 9).map((x, j) => { const i = a + j, nn = nowNext(x); return `<button class="pc-z ${P.item && x.k === P.item.k ? 'on' : ''}" data-i="${i}"><small>${chNo(x, i)}</small><span class="pc-th">${window.ogBox ? ogBox(x) : img(x.l)}</span><b>${esc(chName(x.n)[0])}</b><small>${nn ? esc(nn.cur[2]) : ''}</small></button>`; }).join('')}</div>`;
     const f = zap.querySelector(`[data-i="${zi}"]`); f && f.focus({ preventScroll: true });
   }
   function showZap() { if (!P.live || !P.item) return; zi = P.qi; zap.hidden = false; drawZap(); zapKeep(); $('#player').classList.add('idle'); }
@@ -327,7 +327,7 @@ if (window.OG_PC !== 0) (() => {
   const opt = (key, label, hint, opts) => `<div class="pcs-f"><h3>${label}</h3>${hint ? `<p>${hint}</p>` : ''}<div class="pcs-o">${opts.map(([v, n]) => `<button class="${String(S[key]) === String(v) ? 'on' : ''}" data-k="${key}" data-v="${v}">${n}</button>`).join('')}</div></div>`;
   const act = (a, n) => `<button data-a="${a}">${n}</button>`;
   function secHtml() {
-    if (sec === 'view') return opt('theme', 'Tema', '', [['dark', 'Koyu'], ['light', 'Açık'], ['auto', 'Sistemi izle']]) + opt('aspect', 'Görüntü oranı', '', [['fill', 'Tam ekran'], ['cover', 'Doldur (kırp)'], ['contain', '16:9 sığdır']]) + opt('fsOpen', 'Oynatıcıyı tam ekran aç', '', [[true, 'Evet'], [false, 'Hayır']]) + opt('homebg', 'Ana ekranda canlı önizleme', 'Canlı TV sekmesinde seçtiğin kanal arkada sessizce oynar ve bir bağlantı kullanır. Aboneliğin tek bağlantılıysa ve aynı anda başka bir cihaz izliyorsa Kapalı seç.', [['on', 'Açık'], ['off', 'Kapalı']]);
+    if (sec === 'view') return opt('theme', 'Tema', '', [['dark', 'Koyu'], ['light', 'Açık'], ['auto', 'Sistemi izle']]) + opt('aspect', 'Görüntü oranı', '', [['fill', 'Tam ekran'], ['cover', 'Doldur (kırp)'], ['contain', '16:9 sığdır']]) + opt('fsOpen', 'Oynatıcıyı tam ekran aç', '', [[true, 'Evet'], [false, 'Hayır']]);
     if (sec === 'play') return opt('engine', 'Oynatıcı motoru', 'Sorun yoksa Otomatik kalsın.', [['auto', 'Otomatik'], ['hls', 'hls.js'], ['native', 'Yerel'], ['mpegts', 'MPEG-TS']]) + opt('buf', 'Tampon', 'Donma oluyorsa Yüksek seç.', [['high', 'Yüksek'], ['norm', 'Normal'], ['low', 'Düşük gecikme']]) + opt('xfmt', 'Canlı yayın biçimi', '', [['ts', 'MPEG-TS'], ['m3u8', 'HLS']]);
     if (sec === 'lists') return `<div class="pcs-f"><h3>Listeler</h3><div class="pcs-o">${act('lists', 'Listelerimi yönet (' + playlists.length + ')')}${act('refresh', 'Listeleri yenile')}${act('epgnow', 'Rehberi şimdi güncelle')}</div></div>` + opt('autoUp', 'Listeleri otomatik yenile', 'Arkada yenilenir, izlediğin yayını bölmez.' + (playlists.length ? ' Son yenileme: ' + new Date(Math.max(...playlists.map(p => p.updated || 0))).toLocaleString('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) + '.' : ''), [['open', 'Her açılışta'], ['4', '4 saatte bir'], ['8', '8 saatte bir'], ['24', 'Günde bir'], ['off', 'Kapalı']]) + opt('epgAuto', 'Program rehberini otomatik güncelle', '', [[true, 'Evet'], [false, 'Hayır']]);
     if (sec === 'lock') {
@@ -442,7 +442,7 @@ if (document.documentElement.classList.contains('pc')) (() => {
   }
   window.pcCat = parse;
   const color = n => { let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 62% 46%)`; };
-  const BRAND = [[/netflix/i, '#e50914'], [/disney/i, '#1463d8'], [/amazon|prime/i, '#1399c6'], [/apple/i, '#6b7280'], [/blutv|max|hbo/i, '#5b2be0'], [/exxen/i, '#e0a100'], [/gain/i, '#e0186c'], [/bein/i, '#6d28d9'], [/anime|animasyon/i, '#f97316'], [/belgesel/i, '#15803d'], [/spor/i, '#16a34a'], [/haber/i, '#dc2626'], [/çocuk|cocuk/i, '#f59e0b']];
+  const BRAND = [[/netflix/i, '#e50914'], [/disney/i, '#1463d8'], [/amazon|prime/i, '#1399c6'], [/apple/i, '#6b7280'], [/blutv|max|hbo/i, '#2b6ee0'], [/exxen/i, '#e0a100'], [/gain/i, '#e0186c'], [/bein/i, '#2868d9'], [/anime|animasyon/i, '#f97316'], [/belgesel/i, '#15803d'], [/spor/i, '#16a34a'], [/haber/i, '#dc2626'], [/çocuk|cocuk/i, '#f59e0b']];
   const brand = n => (BRAND.find(([re]) => re.test(n)) || [])[1] || color(n);
   /* kullanıcının kendi eklediği logolar: aynı platformun bütün kategorilerinde kullanılır */
   let logos = LS.get('logos', {});

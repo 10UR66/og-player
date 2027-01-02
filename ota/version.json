@@ -1,6 +1,7 @@
 {
-  "ver": "3.6.2",
-  "native": "3.6.2",
-  "apk": "https://raw.githubusercontent.com/10UR66/og-player/indir/OG-Player-3.6.2.apk",
-  "note": "Yeni eklenenler, otomatik yenileme, daha küçük afişler"
+  "ver": "3.8.1",
+  "native": "3.8.1",
+  "apk": "https://raw.githubusercontent.com/10UR66/og-player/indir/OG-Player-3.8.1.apk",
+  "logo": false,
+  "note": "Yeni açık mavi ana ekran, yeni simge, yeni oynatıcı, canlı yayın kaydı, yarıda kesilmeyen indirmeler"
 }
